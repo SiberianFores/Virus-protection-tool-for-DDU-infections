@@ -1,4 +1,7 @@
-# SFguard — 假 DDU 投毒木马专杀 / Fake-DDU Trojan Cleaner
+[Uploading README.md…]()
+
+**Developer: SiberianFores · V1.2.0 · released 2026-11-26 (v1.0.0) / 2026-12-06 (v1.2.0)**
+# SFguard
 
 **针对 2026-11-24 首次出现的「假 DDU 安装包 → 隐藏挖矿木马」的 Windows 体检、清理与修复工具。**
 单文件、免安装、离线运行、不收集任何数据。
@@ -6,7 +9,9 @@
 *A single-file Windows tool that detects and cleans the "fake DDU installer → hidden
 crypto-miner" family first seen on 2026-11-24, and repairs the system settings it tampers with.*
 
-![界面 / Screenshot](界面截图.png)
+![中文界面](界面截图.png)
+
+![English UI](界面截图_EN.png)
 
 ---
 
@@ -38,6 +43,23 @@ crypto-miner" family first seen on 2026-11-24, and repairs the system settings i
 | 网络 | 木马监听端口（61160 / 42842）、可疑外连 |
 | 残留 | 安全软件历史记录、下载目录样本、WinRing0 驱动 |
 | 环境 | 权限、目录、PowerShell、安全服务、磁盘、待重启、外网 |
+| 网络（v1.1） | 挖矿端口连接（Quantus 7049 / Kryptex / Stratum）、历史连接台账、矿池 DNS、外网暴露面 |
+| 密钥（v1.1） | 本地加密保险库、明文泄露检查、查杀排除 |
+| 支持作者（v1.2.0） | 总览页可点击入口：赞助地址（USDC/ETH/USDT/QTC）与联系方式 |
+| 防护（v1.3.0） | 环境基线（Winlogon/AppInit/IFEO/BootExecute）、服务落点、孤儿服务 |
+| 自安装（v1.3.0） | 事件 7045 服务安装记录、MSI 缓存孤儿项、安装器临时残留、Prefetch 痕迹 |
+| 许可（v1.3.0） | Windows 激活状态、版本号、密钥尾号 |
+| 扫盘（v1.3.0） | 异常读盘进程采样，并与保险库密钥/财税凭证比对命中 |
+| 财税凭证（v1.3.0） | 保险库支持税号（GB32100 校验）与财税账号密码，纳入重点保护 |
+
+v1.3.0 起，「防护检查」并入**开始安全检查**主流程，不新增任何导航：
+一次扫描即可看到环境基线、注册表修改、自安装记录、Windows 许可、
+异常扫盘与密钥命中，并沿用原有「一键修复」。
+
+修复执行顺序为 **先保系统、后动内核**：基线恢复 → 注册表 → 持久化
+→ 服务/驱动 → 进程/文件 → 开机删除。若驱动文件被内核占用而无法删除，
+工具**不会硬删**（会破坏内核完整性导致蓝屏），而是登记到
+`PendingFileRenameOperations`，并明确提示「必须重启」与重启后的复检步骤。
 
 7 组、40 余项检查。清理动作可回滚：文件只**隔离**不删除（附 SHA-256 清单）、
 注册表修改前自动备份、hosts 修改前保留备份、修复后自动复检并重新评分。
@@ -68,7 +90,11 @@ and starts it from there.*
 .\SFguard.exe                          # GUI
 .\SFguard.exe --scan --report .\out    # 只读体检 + 导出报告
 .\SFguard.exe --fix                    # 体检并修复（需要管理员）
-.\SFguard.exe --selftest               # 18 项内置自检
+.\SFguard.exe --ports                  # 挖矿端口连接 / 外网暴露面
+.\SFguard.exe --vault-add "qzo..."     # 加入本地加密保险库
+.\SFguard.exe --vault-list             # 列出保险库（掩码）
+.\SFguard.exe --vault-check            # 检查密钥是否明文外泄
+.\SFguard.exe --selftest               # 26 项内置自检
 ```
 
 ## 目录 / Repository layout
@@ -84,6 +110,10 @@ and starts it from there.*
 ├─ LICENSE.md                     使用许可与免责声明
 ├─ IoC清单.json                   本次家族特征 / indicators
 ├─ 界面截图.png
+├─ 界面截图_EN.png
+├─ 界面截图_支持作者.png
+├─ 界面截图_保险库.png
+├─ 更新日志.md                   版本变更记录
 ├─ 校验和.txt                     全部文件 SHA-256
 ├─ 生成校验信息.ps1               行数 / 源码树指纹 / exe 哈希重算
 ├─ .gitignore / .gitattributes
@@ -116,14 +146,28 @@ with caution.*
 
 781028500@qq.com
 
+## 支持作者 / Support the author
+
+总览页底部「❤ 支持作者」可打开赞助与联系方式窗口（作者：SiberianFores）。
+赞助地址（按网络转账）：
+
+- USDC（Base）：`0x7790D20D680B5DaE01Dd9132b0E9160E7F2DA0f1`
+- ETH（Base）：`0xF38e1AdE0216de257E0DA2802E93D1a32f95594a`
+- USDT（BNB Smart Chain）：`0x6F9732A033Ab90BfaDc4401ccfc0F464652d91CD`
+- QTC（Quantus）：`qzmSh8cPe6KiXPtv5QeUPoKyRHB1oatvuaQMVVQHj4P8f3Xk8`
+
+联系：781028500@qq.com ｜ github.com/SiberianFores ｜ 公众号「西森小屋」
+
 ## 校验 / Verify
 
 ```
-5B7F7303F8AB71A42E5FE69A191E25B5DBF770E5DC30AD0B7E2B78C82215C63A  SFguard.exe
+DED5498AFF6440F256D9FB1FDAE3D923008F13CA79E63ABBFC0DF70895D89382  SFguard.exe
 ```
 
 完整清单见 [校验和.txt](校验和.txt)。
 
+v1.2.0：`DED5498AFF6440F256D9FB1FDAE3D923008F13CA79E63ABBFC0DF70895D89382`
+
 ---
 
-**Developer: SiberianFores · V1.0.0 · released 2026-11-26**
+**Developer: SiberianFores · V1.2.0 · released 2026-11-26 (v1.0.0) / 2026-12-06 (v1.2.0)**
