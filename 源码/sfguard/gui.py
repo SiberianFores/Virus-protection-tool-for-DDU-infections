@@ -1,4 +1,4 @@
-﻿"""Tkinter 桌面界面."""
+"""Tkinter 桌面界面."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import tkinter as tk
 from datetime import datetime
 from tkinter import messagebox, ttk
 
-from . import APP_TITLE, APP_VERSION, ioc
+from . import APP_TITLE, APP_VERSION, i18n, ioc, support
 from .fixer import Fixer
 from .report import build_json, save_reports
 from .scanner import SEVERITY_LABEL, Scanner, ScanResult
@@ -38,6 +38,17 @@ OK = "#3fb950"
 WARN = "#d29922"
 CRIT = "#f85149"
 ORANGE = "#db6d28"
+
+class TrVar(tk.StringVar):
+    """状态栏变量：英文模式下自动把常见中文句式翻成英文。"""
+
+    def set(self, value):
+        try:
+            value = i18n.localize_text(str(value))
+        except Exception:
+            pass
+        super().set(value)
+
 
 SEV_UI = {
     "critical": (CRIT, "严重"),
@@ -69,6 +80,14 @@ class App:
 
         self._build_style()
         self._build_ui()
+        self._localize_ui()
+        self._refresh_vault()
+        if os.environ.get("SFGUARD_START_TAB") == "vault":
+            self.root.after(1500, lambda: self.nb.select(self.tab_vault))
+        if os.environ.get("SFGUARD_TOGGLE_ONCE") == "1":
+            self.root.after(2500, self.switch_language)
+        if os.environ.get("SFGUARD_OPEN_SUPPORT") == "1":
+            self.root.after(2200, self.open_support)
         self._pump()
         self.root.after(400, lambda: self.start_scan(quick=False))
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -76,7 +95,7 @@ class App:
     # ------------------------------------------------------------------ 样式
     def _build_style(self):
         self.root.configure(bg=BG)
-        self.root.title(APP_TITLE)
+        self.root.title("SFguard")
         self.root.geometry("1160x780")
         self.root.minsize(1020, 680)
         style = ttk.Style(self.root)
@@ -132,7 +151,7 @@ class App:
         title_box.pack(side="left", padx=22, pady=12)
         tk.Label(title_box, text="SFguard", bg=PANEL, fg=TEXT,
                  font=("Microsoft YaHei UI", 18, "bold")).pack(anchor="w")
-        tk.Label(title_box, text="DDU 投毒木马专杀 · 系统安全体检",
+        tk.Label(title_box, text="系统安全体检",
                  bg=PANEL, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(anchor="w")
 
         right = tk.Frame(header, bg=PANEL)
@@ -144,6 +163,9 @@ class App:
         self.elevate_btn = ttk.Button(right, text="以管理员身份运行", style="Accent.TButton",
                                       command=self.on_elevate)
         self.elevate_btn.pack(side="left")
+        self.lang_btn = ttk.Button(right, text=i18n.t("btn_lang"), width=8,
+                                   command=self.switch_language)
+        self.lang_btn.pack(side="left", padx=(8, 0))
         self._refresh_admin_badge()
 
         body = tk.Frame(root, bg=BG)
@@ -158,14 +180,14 @@ class App:
         card.pack(fill="x")
         tk.Label(card, text="安全评分", bg=PANEL, fg=MUTED,
                  font=("Microsoft YaHei UI", 9)).pack(anchor="w", padx=18, pady=(14, 0))
-        self.score_canvas = tk.Canvas(card, width=240, height=150, bg=PANEL, highlightthickness=0)
+        self.score_canvas = tk.Canvas(card, width=240, height=132, bg=PANEL, highlightthickness=0)
         self.score_canvas.pack(pady=(2, 0))
         self.level_label = tk.Label(card, text="尚未检查", bg=PANEL, fg=MUTED,
                                     font=("Microsoft YaHei UI", 12, "bold"))
         self.level_label.pack(pady=(0, 4))
         self.count_label = tk.Label(card, text="", bg=PANEL, fg=MUTED,
                                     font=("Microsoft YaHei UI", 9), justify="center")
-        self.count_label.pack(pady=(0, 14))
+        self.count_label.pack(pady=(0, 10))
         self._draw_score(None)
 
         btns = tk.Frame(left, bg=BG)
@@ -193,16 +215,16 @@ class App:
         self.env_frame = tk.Frame(env_card, bg=PANEL)
         self.env_frame.pack(fill="both", expand=True, padx=14, pady=(0, 12))
         self.env_labels = {}
-        for key, name in (("admin", "管理员权限"), ("datadir", "工作目录"),
-                          ("powershell", "PowerShell"), ("defender-svc", "Defender 服务"),
-                          ("defender-policy", "Defender 策略")):
+        for key, name in (("admin", "管理员权限"), ("defender-svc", "Defender 服务"),
+                          ("defender-policy", "Defender 策略"), ("exposure", "外网暴露"),
+                          ("vault", "密钥保险库")):
             rowf = tk.Frame(self.env_frame, bg=PANEL)
-            rowf.pack(fill="x", pady=2)
-            dot = tk.Label(rowf, text="●", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
+            rowf.pack(fill="x", pady=1)
+            dot = tk.Label(rowf, text="●", bg=PANEL, fg=MUTED, font=("Segoe UI", 8))
             dot.pack(side="left")
-            tk.Label(rowf, text=name, bg=PANEL, fg=TEXT, font=("Microsoft YaHei UI", 9),
+            tk.Label(rowf, text=name, bg=PANEL, fg=TEXT, font=("Microsoft YaHei UI", 8),
                      anchor="w").pack(side="left", padx=(6, 0))
-            val = tk.Label(rowf, text="待检测", bg=PANEL, fg=MUTED, font=("Microsoft YaHei UI", 9),
+            val = tk.Label(rowf, text="待检测", bg=PANEL, fg=MUTED, font=("Microsoft YaHei UI", 8),
                            anchor="e")
             val.pack(side="right")
             self.env_labels[key] = (dot, val)
@@ -217,6 +239,21 @@ class App:
         # 总览
         self.tab_overview = tk.Frame(self.nb, bg=PANEL)
         self.nb.add(self.tab_overview, text="总览")
+        self.support_bar = tk.Frame(self.tab_overview, bg=PANEL2)
+        self.support_bar.pack(fill="x", side="bottom")
+        self.support_link = tk.Label(
+            self.support_bar, text="❤  支持作者", bg=PANEL2, fg=ACCENT,
+            font=("Microsoft YaHei UI", 10, "bold"), cursor="hand2", padx=14, pady=10)
+        self.support_link.pack(side="left")
+        self.support_link.bind("<Button-1>", lambda _e: self.open_support())
+        tk.Label(self.support_bar, text=f"{i18n.t('support_author')} {support.AUTHOR} · {i18n.t('support_tag')}",
+                 bg=PANEL2, fg=MUTED, font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 14))
+        self.support_contact = tk.Label(
+            self.support_bar, text="联系作者  ›", bg=PANEL2, fg=MUTED,
+            font=("Microsoft YaHei UI", 9), cursor="hand2", padx=14)
+        self.support_contact.pack(side="right")
+        self.support_contact.bind("<Button-1>", lambda _e: self.open_support())
+
         self.overview_text = tk.Text(self.tab_overview, bg=PANEL, fg=TEXT, bd=0,
                                      font=("Microsoft YaHei UI", 10), wrap="word",
                                      padx=26, pady=20, insertbackground=TEXT)
@@ -315,8 +352,63 @@ class App:
         lines.append("【命令行】")
         for m in ioc.CMD_MARKERS:
             lines.append("  " + m)
+        lines.append("")
+        lines.append("【补充：第三方「软件保护」内核驱动残留（白签名滥用）】")
+        lines.append("说明：个别行业客户端会随安装包附带厂商签名的内核级「软件保护」驱动。")
+        lines.append("      卸载客户端后，驱动文件与服务注册项经常残留，且运行期无法删除。")
+        lines.append("      此节只记录行为特征，厂商名 / 产品名 / 服务名均已匿名处理。")
+        lines.append("驱动      <system32>\\drivers\\*protect*.sys")
+        lines.append("          带微软 WHQL 兼容签名，杀软通常不拦（白签名滥用）")
+        lines.append("服务      svchost.exe -k <自定义服务组名>    SYSTEM 权限常驻")
+        lines.append("安装记录  系统日志 7045：<名称> Maintenance Service")
+        lines.append("落点      Program Files (x86)\\<厂商>Protector\\")
+        lines.append("          %APPDATA%\\Microsoft\\Installer\\{GUID}（C:\\Users\\Public\\Roaming 有同项）")
+        lines.append("          %TEMP%\\<产品>ReSetTool\\    %WINDIR%\\<产品>AccountDB.ini")
+        lines.append("行为      客户端启动时有整盘扫描迹象；卸载后服务项仍登记，驱动镜像留在内核")
+        lines.append("处置      ① sc stop/delete 并删服务注册表项 → ② 登记开机前删除 → ③ 重启后复检")
+        lines.append("注意      驱动被内核映射时运行期删不掉；硬删会破坏内核完整性，可能导致蓝屏")
         ioc_text.insert("1.0", "\n".join(lines))
         ioc_text.configure(state="disabled")
+
+        # 密钥保险库
+        self.tab_vault = tk.Frame(self.nb, bg=PANEL)
+        self.nb.add(self.tab_vault, text="密钥保险库")
+
+        vhead = tk.Frame(self.tab_vault, bg=PANEL)
+        vhead.pack(fill="x", padx=14, pady=(12, 4))
+        self.vault_status = tk.StringVar(value="正在读取保险库…")
+        tk.Label(vhead, textvariable=self.vault_status, bg=PANEL, fg=MUTED,
+                 font=("Microsoft YaHei UI", 9), justify="left", anchor="w").pack(side="left")
+
+        vbtns = tk.Frame(self.tab_vault, bg=PANEL)
+        vbtns.pack(fill="x", padx=14, pady=4)
+        ttk.Button(vbtns, text="＋ 添加密钥", style="Accent.TButton",
+                   command=self.on_vault_add).pack(side="left", padx=(0, 6))
+        ttk.Button(vbtns, text="检查泄露", command=self.on_vault_check).pack(side="left", padx=6)
+        ttk.Button(vbtns, text="删除选中", command=self.on_vault_remove).pack(side="left", padx=6)
+        ttk.Button(vbtns, text="打开目录", command=self.on_vault_open).pack(side="left", padx=6)
+
+        vcols = ("label", "kind", "value", "added")
+        self.vault_tree = ttk.Treeview(self.tab_vault, columns=vcols, show="headings",
+                                       selectmode="browse")
+        self.vault_tree.heading("label", text="名称")
+        self.vault_tree.heading("kind", text="类型")
+        self.vault_tree.heading("value", text="值（掩码）")
+        self.vault_tree.heading("added", text="加入时间")
+        self.vault_tree.column("label", width=200, anchor="w")
+        self.vault_tree.column("kind", width=120, anchor="center", stretch=False)
+        self.vault_tree.column("value", width=240, anchor="w", stretch=False)
+        self.vault_tree.column("added", width=160, anchor="center", stretch=False)
+        vsb2 = ttk.Scrollbar(self.tab_vault, orient="vertical", command=self.vault_tree.yview)
+        self.vault_tree.configure(yscrollcommand=vsb2.set)
+        self.vault_tree.pack(fill="both", expand=True, padx=14, pady=(4, 8))
+        vsb2.place(in_=self.vault_tree, relx=1.0, rely=0, relheight=1.0, anchor="ne")
+
+        tk.Label(self.tab_vault, text="保险库仅保存在本机 %LOCALAPPDATA%\\SFguardVault，"
+                                      "使用 Windows DPAPI 按当前用户加密；不联网、不上传，"
+                                      "打包程序目录不会带走它。查杀时会自动排除库中的密钥。",
+                 bg=PANEL, fg=MUTED, font=("Microsoft YaHei UI", 8), justify="left",
+                 wraplength=760, anchor="w").pack(fill="x", padx=14, pady=(0, 10))
 
         # 状态栏
         footer = tk.Frame(root, bg=PANEL, height=40)
@@ -324,7 +416,7 @@ class App:
         footer.pack_propagate(False)
         self.progress = ttk.Progressbar(footer, mode="determinate", maximum=100)
         self.progress.pack(side="right", padx=16, pady=16, fill="x", expand=True)
-        self.status_var = tk.StringVar(value="就绪")
+        self.status_var = TrVar(value=i18n.t("ready"))
         tk.Label(footer, textvariable=self.status_var, bg=PANEL, fg=MUTED,
                  font=("Microsoft YaHei UI", 9), anchor="w").pack(side="left", padx=16)
         tk.Label(footer, text=f"v{APP_VERSION}", bg=PANEL, fg="#56606f",
@@ -333,12 +425,12 @@ class App:
     # ------------------------------------------------------------------ 小部件行为
     def _refresh_admin_badge(self):
         if is_admin():
-            self.admin_var.set("● 管理员权限")
+            self.admin_var.set(i18n.t("badge_admin"))
             self._admin_badge.configure(fg=OK)
             self.elevate_btn.state(["disabled"])
-            self.elevate_btn.configure(text="已提权")
+            self.elevate_btn.configure(text=i18n.t("badge_elevated"))
         else:
-            self.admin_var.set("● 普通权限（只读体检）")
+            self.admin_var.set(i18n.t("badge_user"))
             self._admin_badge.configure(fg=WARN)
 
     def _draw_score(self, score):
@@ -348,7 +440,7 @@ class App:
         c.create_oval(cx - r, cy - r, cx + r, cy + r, outline="#232e3d", width=12)
         if score is None:
             c.create_text(cx, cy - 6, text="--", fill=MUTED, font=("Segoe UI", 34, "bold"))
-            c.create_text(cx, cy + 26, text="待检查", fill=MUTED, font=("Microsoft YaHei UI", 9))
+            c.create_text(cx, cy + 26, text=i18n.t("score_pending"), fill=MUTED, font=("Microsoft YaHei UI", 9))
             return
         color = OK if score >= 95 else (WARN if score >= 80 else (ORANGE if score >= 55 else CRIT))
         extent = -359.9 * score / 100
@@ -365,44 +457,36 @@ class App:
 
     def _overview_content(self, result: ScanResult | None) -> str:
         if result is None:
-            return (
-                "\n  SFguard 正在准备体检……\n\n"
-                "  本工具针对 2026-11 爆发的「假 DDU 安装包 → 隐藏挖矿木马」事件：\n"
-                "  该木马会伪装成系统缓存组件，每 5 分钟由计划任务拉起，\n"
-                "  关闭 Defender 排除项与 UAC 提示，并长期占用显卡。\n\n"
-                "  检查项：进程 · 文件哈希 · 计划任务 · 注册表启动项 · 服务 · WMI ·\n"
-                "           Defender 状态与排除项 · hosts · 代理 · 防火墙 · 网络端口\n"
-            )
+            return i18n.t("ov_welcome")
         s = result.summary
         lines = []
-        lines.append(f"\n  体检完成：{result.score} 分（{result.level}）\n")
-        lines.append(f"  严重 {s.get('critical', 0)}   高危 {s.get('high', 0)}   "
-                     f"中危 {s.get('medium', 0)}   低危 {s.get('low', 0)}   提示 {s.get('info', 0)}\n")
+        lines.append(i18n.t("ov_done", score=result.score, level=i18n.level_label(result.score)))
+        lines.append(i18n.t("ov_counts", c=s.get("critical", 0), h=s.get("high", 0),
+                            m=s.get("medium", 0), l=s.get("low", 0), i=s.get("info", 0)))
         lines.append("  " + "─" * 58 + "\n")
         if not result.findings:
-            lines.append("  ✅ 未发现木马残留与系统异常。\n")
-            lines.append("  建议保持 Defender 实时保护开启并定期更新病毒库。\n")
+            lines.append(i18n.t("ov_clean"))
+            lines.append(i18n.t("ov_clean_tip"))
         else:
-            lines.append("  需要优先处理：\n")
+            lines.append(i18n.t("ov_priority"))
             shown = 0
             for f in result.findings:
-                if f.severity not in ("critical", "high") or f.status == "已处理":
+                if f.severity not in ("critical", "high") or f.status in ("已处理", "Resolved"):
                     continue
-                label = SEVERITY_LABEL.get(f.severity, f.severity)
-                lines.append(f"   • [{label}] {f.title}\n")
+                label = i18n.severity(f.severity)
+                lines.append(f"   • [{label}] {i18n.localize_text(f.title)}\n")
                 shown += 1
                 if shown >= 8:
                     break
             if shown == 0:
-                lines.append("   • 仅有中低风险项，可在「问题列表」中查看。\n")
-            lines.append("\n  提示：点击左侧「一键修复全部问题」可自动处置；\n"
-                         "        修复完成后会自动复检并更新评分。\n")
+                lines.append(i18n.t("ov_only_low"))
+            lines.append(i18n.t("ov_fix_hint"))
         st = result.stats
         lines.append("\n  " + "─" * 58 + "\n")
-        lines.append(f"  扫描：进程 {st.get('进程数', 0)} · 任务 {st.get('计划任务数', 0)} · "
-                     f"服务 {st.get('服务数', 0)} · 文件 {st.get('扫描文件数', 0)} "
-                     f"（哈希 {st.get('计算哈希文件数', 0)}）· {st.get('耗时秒', 0)} 秒\n")
-        lines.append(f"  时间：{datetime.now():%Y-%m-%d %H:%M:%S}\n")
+        lines.append(i18n.t("ov_stats", p=st.get("进程数", 0), t=st.get("计划任务数", 0),
+                            s=st.get("服务数", 0), f=st.get("扫描文件数", 0),
+                            h=st.get("计算哈希文件数", 0), sec=st.get("耗时秒", 0)))
+        lines.append(i18n.t("ov_time", time=f"{datetime.now():%Y-%m-%d %H:%M:%S}"))
         return "".join(lines)
 
     # ------------------------------------------------------------------ 事件循环
@@ -455,7 +539,7 @@ class App:
         if self.busy:
             return
         self._set_busy(True)
-        self.status_var.set("正在体检……")
+        self.status_var.set(i18n.t("scan_running"))
         self.progress["value"] = 3
         self.nb.select(self.tab_log)
 
@@ -473,14 +557,15 @@ class App:
         self.result = result
         self._set_busy(False)
         self.progress["value"] = 100
-        self.status_var.set(f"体检完成：{result.score} 分（{result.level}）")
+        self.status_var.set(i18n.t("scan_done", score=result.score, level=i18n.level_label(result.score)))
         self._draw_score(result.score)
         self.level_label.configure(
-            text=result.level,
+            text=i18n.level_label(result.score),
             fg=OK if result.score >= 95 else (WARN if result.score >= 80 else (ORANGE if result.score >= 55 else CRIT)))
         s = result.summary
         self.count_label.configure(
-            text=f"严重 {s['critical']} · 高危 {s['high']} · 中危 {s['medium']} · 提示 {s['info']}")
+            text=(f"{i18n.t('level_severe')} {s['critical']} · {i18n.severity('high')} {s['high']} · "
+                  f"{i18n.severity('medium')} {s['medium']} · {i18n.severity('info')} {s['info']}"))
 
         self.overview_text.configure(state="normal")
         self.overview_text.delete("1.0", "end")
@@ -490,12 +575,20 @@ class App:
         self.tree.delete(*self.tree.get_children())
         for f in result.findings:
             self.tree.insert("", "end", iid=f.id,
-                             values=(SEVERITY_LABEL.get(f.severity, f.severity),
-                                     f.category, f.title, f.status),
+                             values=(i18n.severity(f.severity),
+                                     i18n.category(f.category), i18n.localize_text(f.title),
+                                     i18n.status_label(f.status)),
                              tags=(f.severity,))
         self._apply_env(result.env_checks)
+        self._vault_scan_note = self._build_vault_scan_note(result)
+        self._refresh_vault()
         self._set_busy(False)
-        if result.findings:
+        start_tab = os.environ.get("SFGUARD_START_TAB")
+        if start_tab == "vault":
+            self.nb.select(self.tab_vault)
+        elif start_tab == "overview":
+            self.nb.select(self.tab_overview)
+        elif result.findings:
             self.nb.select(self.tab_issues)
         else:
             self.nb.select(self.tab_overview)
@@ -509,28 +602,46 @@ class App:
         self.selected_finding = finding
         if not finding:
             return
-        text = [f"{finding.title}", "", f"等级：{SEVERITY_LABEL.get(finding.severity)}    "
-                                       f"类别：{finding.category}    状态：{finding.status}", "",
-                finding.detail, ""]
+        text = [i18n.localize_text(finding.title), "",
+                f"{i18n.t('col_sev')}: {i18n.severity(finding.severity)}    "
+                f"{i18n.t('col_cat')}: {i18n.category(finding.category)}    "
+                f"{i18n.t('col_status')}: {i18n.status_label(finding.status)}", "",
+                i18n.localize_text(finding.detail), ""]
         if finding.evidence:
-            text.append("— 证据 —")
-            text.append(finding.evidence)
+            text.append("— " + i18n.t("detail_title") + " —")
+            text.append(i18n.localize_text(finding.evidence))
         if finding.fix_result:
             text.append("")
-            text.append("— 修复结果 —")
+            text.append("— " + i18n.t("status_handled") + " —")
             text.append(finding.fix_result)
         self.detail_text.configure(state="normal")
         self.detail_text.delete("1.0", "end")
         self.detail_text.insert("1.0", "\n".join(text))
         self.detail_text.configure(state="disabled")
-        self.fix_one_btn.state(["!disabled"] if finding.fixable and finding.status != "已处理" else ["disabled"])
+        self.fix_one_btn.state(["!disabled"] if finding.fixable and finding.status not in ("已处理", "Resolved") else ["disabled"])
+
+    @staticmethod
+    def _build_vault_scan_note(result) -> str:
+        """把"异常扫盘 / 密钥命中"的结果摘要出来，显示在密钥保险库页。"""
+        if not result:
+            return ""
+        hit = next((f for f in result.findings if f.id == "guard-vault-hit"), None)
+        if hit:
+            return "⚠ 上次体检：" + hit.title
+        scan = next((f for f in result.findings if f.id == "guard-disk-scan"), None)
+        if scan:
+            return "上次体检：" + scan.title + "（未命中保险库密钥）"
+        return "上次体检：未发现异常扫盘"
 
     def _apply_env(self, checks):
         self.env_checks = checks
         self.env_tree.delete(*self.env_tree.get_children())
         for c in checks:
-            color, label = ENV_UI.get(c.status, (MUTED, c.status))
-            self.env_tree.insert("", "end", values=(c.name, label, c.detail), tags=(c.status,))
+            color = ENV_UI.get(c.status, (MUTED, ""))[0]
+            label = i18n.env_status(c.status)
+            self.env_tree.insert("", "end",
+                                 values=(i18n.localize_text(c.name), label,
+                                         i18n.localize_text(c.detail)), tags=(c.status,))
             if c.key in self.env_labels:
                 dot, val = self.env_labels[c.key]
                 dot.configure(fg=color)
@@ -551,8 +662,13 @@ class App:
                 f"即将自动处置 {n} 个问题：\n\n"
                 "• 终止恶意进程\n• 删除恶意计划任务与启动项\n"
                 "• 隔离恶意文件（不直接删除，可在隔离区找回）\n"
-                "• 清除 Defender 排除项与策略篡改\n• 恢复 UAC 安全提示\n\n"
-                "所有注册表改动会先备份。是否继续？"):
+                "• 清除 Defender 排除项与策略篡改\n• 恢复 UAC 安全提示\n"
+                "• 修复登录劫持（Winlogon / AppInit / IFEO / BootExecute）\n"
+                "• 清除孤儿服务项与安装痕迹\n\n"
+                "执行顺序会**先保住系统完整性**（基线恢复 → 持久化清理 → 服务/驱动 → 文件），\n"
+                "绝不对内核组件做破坏性操作。所有注册表改动会先备份。\n\n"
+                "若某项被内核占用无法在运行期删除，工具会登记为「开机前删除」并明确提示你重启。\n\n"
+                "是否继续？"):
             return
         self._run_fix(self.result.fixable)
 
@@ -568,7 +684,7 @@ class App:
 
     def _run_fix(self, findings):
         self._set_busy(True)
-        self.status_var.set("正在修复……")
+        self.status_var.set(i18n.t("fix_running"))
         self.progress["value"] = 5
         self.nb.select(self.tab_log)
 
@@ -576,6 +692,9 @@ class App:
             try:
                 fixer = Fixer(self.logger)
                 outcomes = fixer.fix(findings, progress=lambda m: self.queue.put(("status", m)))
+                # 记录"需要重启"与已登记的开机删除项，供完成提示使用
+                self._last_reboot_required = bool(getattr(fixer, "reboot_required", False))
+                self._last_boot_deletes = list(getattr(fixer, "pending_boot_deletes", []) or [])
                 self.queue.put(("fix_done", outcomes))
             except Exception as exc:
                 self.queue.put(("error", f"修复失败：{exc}"))
@@ -586,20 +705,44 @@ class App:
         self.fix_outcomes = outcomes
         ok = sum(1 for o in outcomes if o.ok)
         failed = len(outcomes) - ok
-        self.status_var.set(f"修复完成：成功 {ok}，失败 {failed}，正在复检……")
-        messagebox.showinfo(
-            "修复完成",
-            f"成功 {ok} 项，失败 {failed} 项。\n\n" +
-            "\n".join(f"{'✅' if o.ok else '❌'} {o.title}" for o in outcomes[:10]) +
-            ("\n……" if len(outcomes) > 10 else "") +
-            "\n\n接下来会自动复检，确认效果。")
+        self.status_var.set(i18n.t("fix_done", ok=ok, failed=failed))
+        reboot = bool(getattr(self, "_last_reboot_required", False))
+        boot_files = list(getattr(self, "_last_boot_deletes", []) or [])
+
+        summary = "\n".join(f"{'✅' if o.ok else '❌'} {o.title}" for o in outcomes[:10])
+        if len(outcomes) > 10:
+            summary += "\n……"
+
+        if reboot:
+            files = "\n".join("  · " + f for f in boot_files[:6]) if boot_files else "  · （见运行日志）"
+            messagebox.showwarning(
+                "修复完成，但必须重启",
+                f"成功 {ok} 项，失败 {failed} 项。\n\n"
+                "────────────────────────\n"
+                "以下项目**无法在运行期间彻底清除**：\n"
+                f"{files}\n\n"
+                "原因：这些文件正被内核加载或占用，Windows 会拒绝对其删除/写入。\n"
+                "强行处理会破坏内核完整性，导致蓝屏或系统无法启动，所以本工具没有硬删。\n\n"
+                "已做的处理：已登记到 Windows 的「开机前删除」队列"
+                "（PendingFileRenameOperations），系统会在下次启动、加载内核驱动之前自动删除它们。\n\n"
+                "你需要做三步：\n"
+                "  1. 保存好手头工作，正常重启电脑；\n"
+                "  2. 重启后**不要**手动运行原软件；\n"
+                "  3. 重新打开本工具点「开始安全检查」复检，确认该项已消失。\n\n"
+                "如果重启后仍然存在，通常意味着该组件还有守护进程会重建它；"
+                "请把「问题列表」里的条目截图反馈，按报告里的路径逐项排查。")
+        else:
+            messagebox.showinfo(
+                "修复完成",
+                f"成功 {ok} 项，失败 {failed} 项。\n\n{summary}"
+                "\n\n接下来会自动复检，确认效果。")
         self.root.after(600, lambda: self.start_scan())
 
     def on_provision(self):
         if self.busy:
             return
         self._set_busy(True)
-        self.status_var.set("正在补齐运行环境……")
+        self.status_var.set(i18n.t("env_fixing"))
 
         def worker():
             from .envguard import provision, inspect_environment
@@ -641,8 +784,358 @@ class App:
             except Exception:
                 open_folder(report_dir())
 
+    # ------------------------------------------------------------------ 支持作者
+    def open_support(self):
+        win = tk.Toplevel(self.root)
+        win.title(i18n.t("support_title"))
+        win.configure(bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
+        win.transient(self.root)
+        win.resizable(False, False)
+        try:
+            win.overrideredirect(True)
+        except Exception:
+            pass
+        w, h = 820, 632
+        x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
+        y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - h) // 2)
+        win.geometry(f"{w}x{h}+{x}+{y}")
+
+        head = tk.Frame(win, bg=PANEL)
+        head.pack(fill="x", padx=22, pady=(16, 4))
+
+        drag = {"x": 0, "y": 0}
+
+        def _press(e):
+            drag["x"], drag["y"] = e.x, e.y
+
+        def _move(e):
+            win.geometry(f"+{win.winfo_pointerx() - drag['x']}+{win.winfo_pointery() - drag['y']}")
+
+        head.bind("<Button-1>", _press)
+        head.bind("<B1-Motion>", _move)
+        tk.Label(head, text=i18n.t("support_title_short"), bg=PANEL, fg=TEXT,
+                 font=("Microsoft YaHei UI", 17, "bold")).pack(side="left")
+        if not i18n.is_en():
+            tk.Label(head, text="Support", bg=PANEL, fg=MUTED,
+                     font=("Segoe UI", 10)).pack(side="left", padx=(8, 0))
+        tk.Button(head, text="✕", command=win.destroy, bg=PANEL, fg=MUTED, bd=0,
+                  activebackground=PANEL, activeforeground=TEXT,
+                  font=("Segoe UI", 11), cursor="hand2").pack(side="right")
+
+        tk.Label(win, text=f"{i18n.t('support_author')}: {support.AUTHOR}", bg=PANEL, fg="#D4E2F4",
+                 font=("Microsoft YaHei UI", 11, "bold")).pack(anchor="w", padx=22)
+        tk.Label(win, text=support.intro(), bg=PANEL, fg=MUTED,
+                 font=("Microsoft YaHei UI", 9), justify="left", wraplength=w - 60,
+                 anchor="w").pack(fill="x", padx=22, pady=(4, 12))
+
+        grid = tk.Frame(win, bg=PANEL)
+        grid.pack(fill="x", padx=18)
+        for idx, wallet in enumerate(support.WALLETS):
+            card = tk.Frame(grid, bg=PANEL2, highlightthickness=1,
+                            highlightbackground=BORDER)
+            card.grid(row=idx // 2, column=idx % 2, padx=6, pady=6, sticky="nsew")
+            grid.columnconfigure(idx % 2, weight=1)
+
+            top = tk.Frame(card, bg=PANEL2)
+            top.pack(fill="x", padx=12, pady=(10, 4))
+            tk.Label(top, text=wallet["coin"], bg=PANEL2, fg=TEXT,
+                     font=("Microsoft YaHei UI", 11, "bold")).pack(side="left")
+            tk.Label(top, text=wallet["network"], bg=PANEL2, fg=MUTED,
+                     font=("Microsoft YaHei UI", 8)).pack(side="right")
+
+            addr = wallet["address"]
+            entry = tk.Entry(card, bd=0, bg="#0f141b", fg="#CEDCEE",
+                             readonlybackground="#0f141b", font=("Consolas", 8),
+                             highlightthickness=0, relief="flat")
+            entry.insert(0, addr)
+            entry.configure(state="readonly")
+            entry.pack(fill="x", padx=12, pady=(2, 6), ipady=6)
+
+            btn_row = tk.Frame(card, bg=PANEL2)
+            btn_row.pack(fill="x", padx=12, pady=(0, 10))
+
+            def copy(addr=addr, button=None):
+                self.root.clipboard_clear()
+                self.root.clipboard_append(addr)
+                if button is not None:
+                    old = button.cget("text")
+                    button.configure(text="已复制", fg=OK)
+                    win.after(1200, lambda: button.configure(text=old, fg=TEXT))
+
+            b = tk.Button(btn_row, text="复制地址", bg="#243044", fg=TEXT, bd=0,
+                          activebackground="#2f4058", activeforeground=TEXT,
+                          font=("Microsoft YaHei UI", 8), cursor="hand2",
+                          padx=12, pady=3)
+            b.configure(command=lambda a=addr, bb=b: copy(a, bb))
+            b.pack(side="left")
+
+            if wallet.get("kind") == "evm":
+                chain = wallet.get("chain_id", "")
+                explorer = ("https://basescan.org/address/" if chain == "8453"
+                            else "https://bscscan.com/address/")
+                link = tk.Label(btn_row, text="区块浏览器 ›", bg=PANEL2, fg=MUTED,
+                                font=("Microsoft YaHei UI", 8), cursor="hand2")
+                link.pack(side="right")
+                link.bind("<Button-1>", lambda _e, u=explorer + addr: self._open_url(u))
+
+        note = tk.Frame(win, bg="#201a14", highlightthickness=1,
+                        highlightbackground="#3a2f22")
+        note.pack(fill="x", padx=24, pady=(12, 6))
+        tk.Label(note, text=support.note(), bg="#201a14", fg="#E0C496",
+                 font=("Microsoft YaHei UI", 8), justify="left", wraplength=w - 80,
+                 anchor="w").pack(fill="x", padx=12, pady=8)
+
+        contact = tk.Frame(win, bg=PANEL)
+        contact.pack(fill="x", padx=22, pady=(6, 4))
+        tk.Label(contact, text="联系作者", bg=PANEL, fg=TEXT,
+                 font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", pady=(2, 4))
+        for label, value in support.contacts():
+            row = tk.Frame(contact, bg=PANEL)
+            row.pack(fill="x", pady=1)
+            tk.Label(row, text=label, bg=PANEL, fg=MUTED, width=8,
+                     font=("Microsoft YaHei UI", 9), anchor="w").pack(side="left")
+            val = tk.Label(row, text=value, bg=PANEL, fg="#C8D6E6",
+                           font=("Consolas", 9), anchor="w", cursor="hand2")
+            val.pack(side="left")
+            if value.startswith("github.com"):
+                val.bind("<Button-1>", lambda _e, v=value: self._open_url("https://" + v))
+            elif "@" in value:
+                val.bind("<Button-1>", lambda _e, v=value: self.root.clipboard_clear()
+                         or self.root.clipboard_append(v))
+
+        foot = (f"SFguard  v{APP_VERSION} · Author {support.AUTHOR}" if i18n.is_en()
+                else f"{APP_TITLE}  v{APP_VERSION} · 作者 {support.AUTHOR}")
+        tk.Label(win, text=foot, bg=PANEL, fg="#56606f",
+                 font=("Microsoft YaHei UI", 8)).pack(side="bottom", pady=10)
+
+        i18n.translate_widgets(win)
+        win.bind("<Escape>", lambda _e: win.destroy())
+        win.grab_set()
+        win.focus_set()
+        return win
+
+    @staticmethod
+    def _open_url(url: str):
+        try:
+            import webbrowser
+
+            webbrowser.open(url)
+        except Exception:
+            pass
+
     def on_open_quarantine(self):
         open_folder(quarantine_dir())
+
+    # ------------------------------------------------------------------ 保险库
+    def _refresh_vault(self):
+        try:
+            from .vault import Vault, is_sensitive, is_tax, kind_label
+
+            v = Vault(self.logger)
+            entries = v.entries(masked=True)
+            self.vault_tree.delete(*self.vault_tree.get_children())
+            try:
+                self.vault_tree.tag_configure("tax", foreground=OK)
+                self.vault_tree.tag_configure("sensitive", foreground=CRIT)
+            except Exception:
+                pass
+            for e in entries:
+                kind = e.get("kind", "")
+                mark = ""
+                tag = ()
+                if is_tax(kind):
+                    mark = "🔒 重点保护"
+                    tag = ("tax",)
+                elif is_sensitive(kind):
+                    mark = "🔒"
+                    tag = ("sensitive",)
+                self.vault_tree.insert("", "end", iid=e["id"],
+                                       values=(e.get("label", ""),
+                                               f"{kind_label(kind)} {mark}".strip(),
+                                               e.get("value", ""), e.get("added", "")),
+                                       tags=tag)
+            state = i18n.t("vault_state_on") if v.exists() else i18n.t("vault_state_off")
+            self.vault_status.set(
+                i18n.t("vault_status", n=len(entries), state=state, path=v.path))
+            # 财税凭证保护概览 + 最近一次扫盘命中
+            prot = v.protection_summary()
+            extra = (f"　财税凭证 {prot['tax']} 条已纳入重点保护"
+                     f"（敏感条目共 {prot['sensitive']} 条，全部 DPAPI 加密）")
+            scan_note = getattr(self, "_vault_scan_note", "")
+            if scan_note:
+                extra += "　｜　" + scan_note
+            self.vault_status.set(self.vault_status.get() + "\n" + extra)
+        except Exception as exc:
+            self.vault_status.set(f"保险库读取失败：{exc}")
+
+    def _ask_vault_kind(self):
+        """弹窗选择密钥类型（不新增导航，只在添加时询问）。"""
+        win = tk.Toplevel(self.root)
+        win.title("选择密钥类型")
+        win.configure(bg=PANEL)
+        win.resizable(False, False)
+        tk.Label(win, text="这条记录属于哪一类？", bg=PANEL, fg=TEXT,
+                 font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", padx=18, pady=(16, 6))
+        tk.Label(win, text="财税凭证会被重点保护：明文泄露告警升级、异常扫盘时单独比对。",
+                 bg=PANEL, fg=MUTED, font=("Microsoft YaHei UI", 8),
+                 wraplength=420, justify="left").pack(anchor="w", padx=18, pady=(0, 10))
+        choice = {"v": None}
+        options = [
+            ("自动识别（钱包地址 / 私钥 / 助记词 / 税号）", "auto"),
+            ("财税凭证 · 税号 / 统一社会信用代码", "tax_id"),
+            ("财税凭证 · 账号 / 密码", "tax_cert"),
+            ("其他自定义文本", "text"),
+        ]
+        for text, key in options:
+            def pick(k=key):
+                choice["v"] = k
+                win.destroy()
+            ttk.Button(win, text=text, command=pick).pack(fill="x", padx=18, pady=3)
+        ttk.Button(win, text="取消", command=win.destroy).pack(fill="x", padx=18, pady=(10, 16))
+        win.transient(self.root)
+        win.grab_set()
+        win.focus_set()
+        self.root.wait_window(win)
+        return choice["v"]
+
+    def on_vault_add(self):
+        from tkinter import simpledialog
+
+        kind = self._ask_vault_kind()
+        if not kind:
+            return
+        if kind in ("tax_id", "tax_cert"):
+            prompt = "粘贴财税凭证（税号 / 统一社会信用代码 / 财税账号密码）："
+        else:
+            prompt = "粘贴钱包地址 / 私钥 / 助记词："
+        value = simpledialog.askstring(
+            "添加密钥", prompt + "\n（仅保存在本机加密保险库，不会上传）",
+            parent=self.root)
+        if not value:
+            return
+        label = simpledialog.askstring("命名", "给这个密钥起个名字（可留空）：",
+                                       parent=self.root) or ""
+        try:
+            from .vault import Vault
+
+            hint = "" if kind == "auto" else kind
+            ok, msg = Vault(self.logger).add(value, label=label, source="手动添加",
+                                             kind_hint=hint)
+            if ok and kind in ("tax_id", "tax_cert"):
+                msg += ("\n\n该条目已纳入财税凭证重点保护：\n"
+                        "• 明文泄露检查时告警等级提升为高危\n"
+                        "• 出现异常扫盘行为时会单独比对并列出命中\n"
+                        "• 在列表中标记为 🔒 重点保护")
+            self._refresh_vault()
+            (messagebox.showinfo if ok else messagebox.showwarning)("保险库", msg)
+        except Exception as exc:
+            messagebox.showerror("保险库", f"添加失败：{exc}")
+
+    def on_vault_remove(self):
+        sel = self.vault_tree.selection()
+        if not sel:
+            messagebox.showinfo("保险库", "请先在列表中选中一条。")
+            return
+        if not messagebox.askyesno("确认", "确定从保险库移除选中条目？"):
+            return
+        try:
+            from .vault import Vault
+
+            ok, msg = Vault(self.logger).remove(sel[0])
+            self._refresh_vault()
+            (messagebox.showinfo if ok else messagebox.showwarning)("保险库", msg)
+        except Exception as exc:
+            messagebox.showerror("保险库", f"移除失败：{exc}")
+
+    def on_vault_check(self):
+        from .vault import Vault, mask
+
+        try:
+            v = Vault(self.logger)
+            if not v.exists() or not v.entries():
+                messagebox.showinfo("保险库", "保险库为空，先添加密钥。")
+                return
+            from .util import ps_json
+
+            data = ps_json("Get-CimInstance Win32_Process | "
+                           "Select-Object ProcessId,Name,ExecutablePath,CommandLine | "
+                           "ConvertTo-Json -Compress", timeout=90)
+            if isinstance(data, dict):
+                data = [data]
+            expected = v.expected_dirs(data or [])
+            home = os.path.expanduser("~")
+            roots = [(os.path.join(home, "Downloads"), 3),
+                     (os.path.join(home, "Desktop"), 2),
+                     (os.path.join(home, "Documents"), 3),
+                     (os.environ.get("TEMP", ""), 2),
+                     (os.environ.get("APPDATA", ""), 2)]
+            hits = v.scan_plaintext([r for r in roots if r[0]], expected)
+            if not hits:
+                messagebox.showinfo("泄露检查", "未在常见目录发现保险库密钥的明文副本。")
+                return
+            text = "\n".join(f"{h['path']}\n    命中：{h['masked']}" for h in hits[:10])
+            messagebox.showwarning(
+                "发现明文密钥",
+                f"在 {len(hits)} 个文件中发现保险库密钥原文（不会自动删除）：\n\n{text}\n\n"
+                f"请人工确认后移入保险库或加密保存。")
+        except Exception as exc:
+            messagebox.showerror("泄露检查", f"检查失败：{exc}")
+
+    def on_vault_open(self):
+        from .vault import vault_dir
+
+        try:
+            os.makedirs(vault_dir(), exist_ok=True)
+        except Exception:
+            pass
+        open_folder(vault_dir())
+
+    # ------------------------------------------------------------------ 语言
+    def _localize_ui(self):
+        if not i18n.is_en():
+            return
+        try:
+            i18n.translate_widgets(self.root)
+            i18n.translate_tabs(self.nb)
+            for tree, cols in ((self.tree, ("sev", "cat", "title", "status")),
+                               (self.env_tree, ("name", "state", "detail")),
+                               (self.vault_tree, ("label", "kind", "value", "added"))):
+                for col in cols:
+                    head = tree.heading(col, "text")
+                    mapped = i18n.UI_MAP.get(head)
+                    if mapped:
+                        tree.heading(col, text=mapped)
+            self.support_bar.configure(bg=PANEL2)
+        except Exception:
+            pass
+
+    def switch_language(self):
+        code = "en" if i18n.lang() == "zh" else "zh"
+        i18n.set_lang(code, persist=False)
+        self._rebuild_ui()
+
+    def _rebuild_ui(self):
+        """切换语言后重建界面，保留最近一次体检结果与日志。"""
+        result = self.result
+        log_lines = list(self.logger.lines[-400:])
+        env_checks = list(getattr(self, "env_checks", []) or [])
+        for child in self.root.winfo_children():
+            child.destroy()
+        self._build_style()
+        self._build_ui()
+        self._localize_ui()
+        self.log_text.delete("1.0", "end")
+        if log_lines:
+            self.log_text.insert("end", "\n".join(log_lines) + "\n")
+            self.log_text.see("end")
+        self._refresh_vault()
+        if result is not None:
+            self._on_scan_done(result)
+        else:
+            self._set_overview_welcome()
+            self._apply_env(env_checks) if env_checks else None
+            self.status_var.set(i18n.t("ready"))
+        self._refresh_admin_badge()
 
     def on_close(self):
         if self.busy and not messagebox.askyesno("正在运行", "任务尚未完成，确定退出？"):
@@ -652,10 +1145,14 @@ class App:
 
 def run_gui():
     hide_console()
+    # 每次启动默认中文；SFGUARD_LANG 仅供测试覆盖
+    forced = os.environ.get("SFGUARD_LANG")
+    i18n.set_lang(forced if forced in i18n.SUPPORTED else i18n.DEFAULT, persist=False)
     root = tk.Tk()
     try:
         root.tk.call("tk", "scaling", 1.25)
     except Exception:
         pass
+    i18n.install_messagebox_localization()
     App(root)
     root.mainloop()

@@ -26,6 +26,13 @@ def parse_args(argv=None):
     p.add_argument("--selftest", action="store_true", help="运行内置自检")
     p.add_argument("--no-gui", action="store_true", help="不启动图形界面")
     p.add_argument("--version", action="store_true", help="显示版本")
+    # 密钥保险库 / 端口
+    p.add_argument("--vault-add", metavar="VALUE", help="把钱包地址/私钥/助记词加入本地保险库")
+    p.add_argument("--vault-label", metavar="NAME", default="", help="配合 --vault-add 使用的备注名")
+    p.add_argument("--vault-list", action="store_true", help="列出保险库条目（掩码显示）")
+    p.add_argument("--vault-remove", metavar="ID", help="按 ID 前缀或掩码移除保险库条目")
+    p.add_argument("--vault-check", action="store_true", help="检查保险库密钥是否出现在明文文件中")
+    p.add_argument("--ports", action="store_true", help="查看当前挖矿端口连接与外网暴露面")
     return p.parse_args(argv)
 
 
@@ -113,14 +120,120 @@ def cmd_fix(args) -> int:
         save_reports(result)
         return 0
     print(f"  [2/3] 开始修复 {len(targets)} 项……")
-    outcomes = Fixer(logger).fix(targets)
+    fixer = Fixer(logger)
+    outcomes = fixer.fix(targets)
     ok = sum(1 for o in outcomes if o.ok)
     print(f"  [3/3] 修复完成：成功 {ok} / {len(outcomes)}，复检中……")
+    if getattr(fixer, "reboot_required", False):
+        print("  ⚠ 有项目被内核占用，无法在运行期彻底删除，已登记为「开机前删除」：")
+        for p in (getattr(fixer, "pending_boot_deletes", None) or []):
+            print(f"      - {p}")
+        print("    原因：这些文件正被内核加载/占用，硬删会破坏内核完整性。")
+        print("    请正常重启电脑，系统会在加载内核前自动清除；重启后复检即可确认。")
     after = Scanner(logger).run(quick=True)
     print(f"  复检评分：{after.score}/100（{after.level}），剩余问题 {len(after.findings)} 项")
     paths = save_reports(after, outcomes)
     print(f"  报告：{paths['markdown']}")
     return 0 if after.score >= 80 else 2
+
+
+def cmd_vault(args) -> int:
+    from sfguard.util import Logger, ps_json
+    from sfguard.vault import Vault, mask
+
+    _banner()
+    logger = Logger(echo=True)
+    v = Vault(logger)
+
+    if args.vault_add:
+        ok, msg = v.add(args.vault_add, label=args.vault_label, source="CLI")
+        print(("✅ " if ok else "⚠️  ") + msg)
+        return 0 if ok else 2
+
+    if args.vault_remove:
+        ok, msg = v.remove(args.vault_remove)
+        print(("✅ " if ok else "⚠️  ") + msg)
+        return 0 if ok else 2
+
+    if args.vault_list:
+        entries = v.entries()
+        print(f"  保险库路径：{v.path}")
+        print(f"  条目数：{len(entries)}")
+        if not entries:
+            print("  （空）")
+        for e in entries:
+            print(f"  {e['id']}  {e.get('label','')}  {mask(e.get('value','')):<20}  "
+                  f"{e.get('kind','')}  {e.get('added','')}")
+        return 0
+
+    if args.vault_check:
+        entries = v.entries()
+        if not entries:
+            print("  保险库为空，先用 --vault-add 添加。")
+            return 0
+        data = ps_json("Get-CimInstance Win32_Process | Select-Object ProcessId,Name,"
+                       "ExecutablePath,CommandLine | ConvertTo-Json -Compress", timeout=90)
+        if isinstance(data, dict):
+            data = [data]
+        expected = v.expected_dirs(data or [])
+        home = os.path.expanduser("~")
+        roots = [(os.path.join(home, "Downloads"), 3),
+                 (os.path.join(home, "Desktop"), 2),
+                 (os.path.join(home, "Documents"), 3),
+                 (os.environ.get("TEMP", ""), 2),
+                 (os.environ.get("APPDATA", ""), 2)]
+        hits = v.scan_plaintext([r for r in roots if r[0]], expected)
+        print(f"  明文泄露检查：{'发现 %d 处' % len(hits) if hits else '未发现'}")
+        if expected:
+            print(f"  已排除的正常使用目录：{len(expected)} 个（正在运行的矿工目录）")
+        for h in hits[:20]:
+            print(f"  - {h['path']}  ({h['masked']})")
+        return 0
+
+    return 1
+
+
+def cmd_ports(args) -> int:
+    from sfguard import netwatch
+    from sfguard.util import Logger, ps_json
+
+    _banner()
+    logger = Logger(echo=False)
+    data = ps_json("Get-CimInstance Win32_Process | Select-Object ProcessId,Name,"
+                   "ExecutablePath,CommandLine | ConvertTo-Json -Compress", timeout=90)
+    if isinstance(data, dict):
+        data = [data]
+    snap = netwatch.collect(data or [], logger)
+    hits = netwatch.mining_hits(snap)
+    exp = netwatch.exposure(snap, logger)
+
+    print("  【当前连接 / 监听】")
+    if not hits:
+        print("    未发现挖矿端口连接。")
+    for h in hits:
+        info = h.get("match_rport") or h.get("match_lport") or ("未知", "low")
+        arrow = "监听" if h.get("direction") == "listen" else "→"
+        port = h.get("rport") if h.get("direction") != "listen" else h.get("lport")
+        print(f"    {arrow} {h.get('remote') or h.get('local')}  :{port}  [{info[0]}]  "
+              f"PID {h.get('pid')} {h.get('process')}")
+
+    print("\n  【矿池域名（DNS 缓存）】")
+    domains = netwatch.dns_pool_hits(logger)
+    print("    " + ("\n    ".join(domains) if domains else "未发现"))
+
+    print("\n  【外网暴露】")
+    print(f"    风险等级：{exp['risk']}")
+    for n in exp["notes"]:
+        print(f"    - {n}")
+    if exp["exposed"]:
+        for e in exp["exposed"]:
+            print(f"    - 入站 {e['name']}:{e['port']} (PID {e['pid']})")
+
+    hist = netwatch.history(logger, limit=20)
+    print(f"\n  【历史连接记录】{len(hist)} 条")
+    for r in hist[-10:]:
+        print(f"    {r.get('time')}  {r.get('process')}  {r.get('remote')}:{r.get('port')}")
+    return 0
 
 
 def cmd_selftest(args) -> int:
@@ -242,6 +355,47 @@ def cmd_selftest(args) -> int:
     finally:
         ioc.KNOWN_HASHES.pop(sample_hash, None)
 
+    # 5c. 密钥识别 / 保险库 / 挖矿端口
+    from sfguard import netwatch
+    from sfguard.vault import Vault, classify, mask
+
+    KEY = "qzoTestNxy" + "X" * 40  # 自检用假地址，避免把真实钱包写进源码
+    kind, norm, note = classify(KEY)
+    check("Quantus 地址识别", kind == "qtc_address", f"{kind} / {note}")
+    check("非法密钥拒绝", classify("hello world")[0] == "")
+    masked = mask(KEY)
+    check("掩码不泄露全文", KEY[:6] in masked and KEY[-4:] in masked and KEY[8:16] not in masked)
+
+    vdir = tempfile.mkdtemp(prefix="sfguard-vault-")
+    v = Vault(Logger(echo=False))
+    v.path = os.path.join(vdir, "vault.dat")
+    ok, msg = v.add(KEY, label="自检")
+    check("保险库写入", ok and os.path.exists(v.path), msg)
+    v2 = Vault(Logger(echo=False))
+    v2.path = v.path
+    entries = v2.entries()
+    check("保险库读取", len(entries) == 1 and entries[0]["kind"] == "qtc_address", str(entries)[:120])
+    check("保险库去重", v2.add(KEY)[0] is False)
+    sample = os.path.join(vdir, "miner-config.bat")
+    with open(sample, "w", encoding="utf-8") as f:
+        f.write(f'peakminer -u "{KEY}.3080" -c quantus')
+    check("保险库排除命中", v2.contains_file(sample))
+    ok3, _ = v2.remove(entries[0]["id"])
+    check("保险库删除", ok3 and not v2.entries())
+
+    snap = {"connections": [{"pid": 1, "state": "ESTABLISHED", "rport": 7049,
+                             "remote": "1.2.3.4:7049", "lport": 50000,
+                             "local": "10.0.0.1:50000"}], "processes": {}}
+    check("挖矿端口识别", any(h.get("rport") == 7049 for h in netwatch.mining_hits(snap)))
+
+    from sfguard import support
+
+    check("支持作者数据完整", len(support.WALLETS) == 4
+          and all(w.get("address") for w in support.WALLETS)
+          and len(support.CONTACTS) == 3)
+    check("Quantus qzm 地址识别",
+          classify(support.WALLETS[3]["address"])[0] == "qtc_address")
+
     # 6. 报告生成
     result = ScanResult()
     result.findings = [
@@ -275,7 +429,7 @@ def cmd_selftest(args) -> int:
     # 清理自检产生的临时文件，避免污染后续正常体检
     import shutil as _shutil
 
-    for name in ("tmp", "sandbox", "sample_dir"):
+    for name in ("tmp", "sandbox", "sample_dir", "vdir"):
         d = locals().get(name)
         if d:
             try:
@@ -320,6 +474,10 @@ def main(argv=None) -> int:
         return 0 if elevate([a for a in sys.argv[1:] if a != "--elevate"]) else 1
     if args.selftest:
         return cmd_selftest(args)
+    if args.vault_add or args.vault_list or args.vault_remove or args.vault_check:
+        return cmd_vault(args)
+    if args.ports:
+        return cmd_ports(args)
     if args.fix:
         return cmd_fix(args)
     if args.scan:

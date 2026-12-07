@@ -103,7 +103,7 @@ def _pending_reboot() -> bool:
     return False
 
 
-def inspect_environment(logger: Logger, quick: bool = False) -> list:
+def inspect_environment(logger: Logger, quick: bool = False, exposure: dict | None = None) -> list:
     """返回 EnvCheck 列表（不修改任何东西）。"""
     from .scanner import EnvCheck
 
@@ -197,7 +197,7 @@ def inspect_environment(logger: Logger, quick: bool = False) -> list:
         "存在待重启的系统更新/组件，重启后部分修复才会完全生效。" if pending
         else "没有待重启项。")
 
-    # 8. 网络（用于更新病毒库 / 上报样本）
+    # 8. 网络（更新病毒库 / 上报样本）+ 外网暴露面
     if not quick:
         ok = False
         for host, port in (("definitionupdates.microsoft.com", 443), ("www.virustotal.com", 443)):
@@ -210,9 +210,52 @@ def inspect_environment(logger: Logger, quick: bool = False) -> list:
                 break
             except Exception:
                 continue
-        add("network", "外网连通性", "ok" if ok else "warn",
-            "可访问微软更新与 VirusTotal，可自动更新病毒库。" if ok
-            else "当前无法直连微软更新或 VirusTotal（不影响本地查杀，仅影响自动更新与样本上报）。")
+
+        exp = exposure or {}
+        if exp:
+            notes = exp.get("notes") or []
+            exposure_text = "；".join(notes) if notes else "未评估"
+            if exp.get("internet") and (exp.get("exposed") or exp.get("mining")):
+                add("network", "外网连通性", "fail",
+                    "可直连外网，且存在挖矿端口活动或高危入站端口暴露——"
+                    f"这是本次攻击的密钥窃取/矿池直连通道。{exposure_text}",
+                    "查看暴露项", "env_repair")
+            elif exp.get("internet"):
+                add("network", "外网连通性", "ok",
+                    f"可直连外网（{exposure_text}）；无高危入站暴露，但请勿在联网环境明文保存私钥。")
+            else:
+                add("network", "外网连通性", "warn",
+                    f"当前无法直连外网（{exposure_text}），密钥外传风险降低。")
+        else:
+            add("network", "外网连通性", "ok" if ok else "warn",
+                "可访问微软更新与 VirusTotal，可自动更新病毒库；注意本机可直连外网，密钥切勿明文保存。" if ok
+                else "当前无法直连微软更新或 VirusTotal（不影响本地查杀，仅影响自动更新与样本上报）。")
+
+        # 8b. 外网暴露风险（独立一行，界面可见）
+        if exp:
+            risk = exp.get("risk", "none")
+            risk_label = {"high": "高", "medium": "中", "low": "低", "none": "无"}.get(risk, risk)
+            details = list(exp.get("notes") or [])
+            if exp.get("exposed"):
+                details.append("入站端口：" + "、".join(
+                    f"{e['name']}:{e['port']}" for e in exp["exposed"]))
+            add("exposure", "外网暴露风险", "fail" if risk == "high" else
+                ("warn" if risk == "medium" else "ok"),
+                f"风险等级：{risk_label}。" + ("；".join(details) if details else "未发现明显暴露。"))
+
+    # 8c. 虚拟保险库状态
+    try:
+        from .vault import Vault
+
+        v = Vault(logger)
+        if v.exists():
+            add("vault", "密钥保险库", "ok",
+                f"已启用，{len(v.entries())} 个条目，DPAPI 加密，仅本机可解密。")
+        else:
+            add("vault", "密钥保险库", "warn",
+                "未启用。建议把钱包地址/私钥/助记词存入本地保险库，查杀时自动排除。")
+    except Exception as exc:
+        add("vault", "密钥保险库", "warn", f"保险库状态读取失败：{exc}")
 
     # 9. 隔离区
     try:

@@ -1,9 +1,9 @@
 # Statement of Originality
 
 **Software name**: SFguard
-**Version**: V1.0.0
+**Version**: V1.3.1 (v1.0.0 initially released 2026-11-26)
 **Developer / Copyright holder**: SiberianFores
-**Release date**: 26 November 2026
+**Release date**: 6 December 2026
 **Contact**: 781028500@qq.com
 
 ---
@@ -17,7 +17,7 @@
    copied, decompiled, modified or otherwise reused. The software contains no code
    fragments taken from commercial anti-virus products, open-source security projects or
    any other third party's work.
-3. All source code under `源码/` (15 files, 4,024 lines of Python / PowerShell) is original
+3. All source code under `源码/` (20 files, 7,295 lines of Python / PowerShell) is original
    work and can be built reproducibly with `源码/build.ps1`.
 4. The interface layout, the application icon (drawn programmatically by
    `源码/make_icon.py`), all texts and all documents are original creations.
@@ -28,6 +28,8 @@
    constitute reproduction of another party's work.
 6. The name `SFguard`, the icon and all interface texts use no third-party trademark or
    protected trade dress.
+7. The key vault added in v1.2.0 is stored locally and encrypted with Windows DPAPI; the
+   software contains no background upload functionality.
 
 ## 2. Third-party components
 
@@ -48,11 +50,11 @@ runtimes; all rights in them remain with their respective authors.
 
 | Item | Value |
 |---|---|
-| Version | V1.0.0 |
-| Release date | 2026-11-26 |
-| Source size | 4,024 lines (`.py` + `.ps1`), 15 files |
-| `SFguard.exe` SHA-256 | `5B7F7303F8AB71A42E5FE69A191E25B5DBF770E5DC30AD0B7E2B78C82215C63A` |
-| Source-tree fingerprint | `B7138469262A60B81EA4F50FF3CA657F5CF0B7BB4D83FD8B0C499C141D8815A7` |
+| Version | V1.3.1 (v1.0.0 2026-11-26; v1.1.0 / v1.2.0 2026-12-06; v1.3.0 / v1.3.1 2026-12-07) |
+| Release date | 2026-12-06 |
+| Source size | 7,295 lines (`.py` + `.ps1`), 20 files |
+| `SFguard.exe` SHA-256 | `8162ED483B5F2A9FD0EAF8CAE67E67DD2DB932E9047F36FF45F71C21747C5E1F` |
+| Source-tree fingerprint | `F4E4C3397C54410A16AF31657239DEC9DC93E137C5769578B61500A942189037` |
 | Full checksums | see `校验和.txt` |
 
 > The source-tree fingerprint is computed by sorting every file under `源码/` by relative
@@ -90,7 +92,7 @@ for review, or report it through the channels listed in `中毒自查与上报�
 ---
 
 **Developer**: SiberianFores
-**Release date**: 26 November 2026
+**Release date**: 6 December 2026
 **Contact**: 781028500@qq.com
 
 > 中文版本：[`原创声明.md`](原创声明.md)

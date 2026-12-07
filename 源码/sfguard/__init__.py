@@ -1,8 +1,8 @@
-﻿"""SFguard —— DDU 投毒木马专杀 / 系统安全体检工具."""
+"""SFguard —— 系统安全体检与防护检查工具."""
 
 APP_NAME = "SFguard"
-APP_TITLE = "SFguard 安全卫士 · DDU 投毒木马专杀"
-APP_VERSION = "1.0.0"
+APP_TITLE = "SFguard"
+APP_VERSION = "1.3.1"
 APP_AUTHOR = "SiberianFores"
 
 __all__ = ["APP_NAME", "APP_TITLE", "APP_VERSION", "APP_AUTHOR"]

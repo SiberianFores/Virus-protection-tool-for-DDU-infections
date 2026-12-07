@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from . import ioc
+from . import ioc, netwatch, vault as vault_mod
 from .util import (
     Logger,
     data_root,
@@ -420,6 +420,7 @@ class Scanner:
     # ---- 主流程
     def run(self, quick: bool = False) -> ScanResult:
         self.result.started = time.time()
+        self._quick = quick
         self.logger.info("=" * 60)
         self.logger.info(f"开始安全检查（{'快速' if quick else '标准'}模式）")
         self.snap.load_all()
@@ -428,9 +429,11 @@ class Scanner:
             ("持久化", self.check_persistence),
             ("防御削弱", self.check_defense),
             ("网络", self.check_network),
+            ("密钥", self.check_keys),
             ("文件", self.check_files),
             ("残留", self.check_residue),
             ("环境", self.check_environment),
+            ("防护", self.check_guard),
         ]
         for label, fn in checks:
             t0 = time.time()
@@ -1025,6 +1028,282 @@ class Scanner:
                         params={"pid": n["pid"], "name": p.get("Name", ""), "path": p.get("ExecutablePath", "")},
                     )
 
+        # 挖矿端口 / 矿池域名 / 历史连接 / 外网暴露
+        self._net_snapshot = netwatch.collect(self.snap.processes, self.logger)
+        self._check_mining_ports()
+        self._check_pool_dns()
+        self._check_connection_history()
+        self._check_exposure()
+
+    def _check_mining_ports(self) -> None:
+        snap = getattr(self, "_net_snapshot", None)
+        if not snap:
+            return
+        hits = netwatch.mining_hits(snap)
+        if hits:
+            netwatch.record_history(hits, self.logger)
+        grouped: dict[tuple, list] = {}
+        for h in hits:
+            key = (h["direction"], h.get("rport") or h.get("lport"), h.get("pid"))
+            grouped.setdefault(key, []).append(h)
+        for (direction, port, pid), items in grouped.items():
+            h = items[0]
+            proc = h.get("process") or "(未知进程)"
+            path = h.get("process_path") or ""
+            label = (h.get("match_rport") or h.get("match_lport") or ("未知端口", "low"))[0]
+            confidence = (h.get("match_rport") or h.get("match_lport") or ("", "low"))[1]
+            low_path = path.lower()
+            suspicious_proc = any(p in low_path for p in ioc.SUSPICIOUS_PATH_PATTERNS)
+            if direction == "listen":
+                self.add(
+                    id=f"mine-listen-{port}-{pid}", severity="critical", category="网络",
+                    title=f"本机在挖矿端口 {port} 上监听（{label}）",
+                    detail="本机成为了挖矿流量中转/代理节点，正常软件不会监听这些端口。",
+                    evidence=f"{h['local']} <- PID {pid} {proc}\n{path}",
+                    fixable=True, action="kill_process",
+                    params={"pid": pid, "name": proc, "path": path},
+                )
+                continue
+            name_lower = (proc or "").lower()
+            known_miner = name_lower in ioc.MINER_PROCESS_NAMES
+            if suspicious_proc:
+                severity = "critical"
+            elif known_miner:
+                severity = "low"
+            else:
+                severity = "high" if confidence == "high" else "medium"
+            if suspicious_proc:
+                detail = "进程位于伪装目录，判断为挖矿程序外连。"
+            elif known_miner:
+                detail = ("已识别为你自己安装的矿工程序（" + proc + "）。此处仅作连接提示，"
+                          "不会自动结束；若不是你启动的，请排查来源。")
+            else:
+                detail = ("检测到指向矿池端口的网络连接。若这是你自己在用的矿工，属正常；"
+                          "若不是，请立即结束该进程并排查来源。")
+            self.add(
+                id=f"mine-conn-{port}-{pid}", severity=severity, category="网络",
+                title=f"连接到挖矿端口 {port}（{label}）",
+                detail=detail,
+                evidence=(f"远端 {h['remote']}  ←  PID {pid} {proc}\n"
+                          f"进程路径：{path or '(未知)'}\n"
+                          f"命令行：{_mask_cmd(h.get('process_cmd') or '')[:300]}"),
+                fixable=suspicious_proc,
+                action="kill_process",
+                params={"pid": pid, "name": proc, "path": path},
+            )
+
+    def _check_pool_dns(self) -> None:
+        domains = netwatch.dns_pool_hits(self.logger)
+        if not domains:
+            return
+        own = False
+        for p in self.snap.processes:
+            name = (p.get("Name") or "").lower()
+            cmd = (p.get("CommandLine") or "").lower()
+            if name in ioc.MINER_PROCESS_NAMES and any(
+                    k in cmd for k in ("quantus", "qtc", "kryptex", "pearlhash", "stratum")):
+                own = True
+                break
+        self.add(
+            id="dns-pool", severity="low" if own else "high", category="网络",
+            title=f"DNS 缓存中存在矿池/Quantus 域名（{len(domains)} 个）",
+            detail=("已检测到本机正在运行的矿工程序，这些解析记录与它相符，属正常使用痕迹。"
+                    if own else
+                    "系统最近解析过矿池域名，说明本机近期与其发生过通信（可能是挖矿程序，也可能是浏览记录）。"),
+            evidence="\n".join(domains[:8]),
+            fixable=True, action="flush_dns", params={},
+        )
+
+    def _check_connection_history(self) -> None:
+        snap = getattr(self, "_net_snapshot", None)
+        current = set()
+        if snap:
+            for h in netwatch.mining_hits(snap):
+                current.add(((h.get("rport") or h.get("lport")), h.get("pid")))
+        running_miners = {(p.get("Name") or "").lower() for p in self.snap.processes
+                          if (p.get("Name") or "").lower() in ioc.MINER_PROCESS_NAMES}
+        rows = [r for r in netwatch.history(self.logger, limit=80)
+                if (r.get("port"), r.get("pid")) not in current
+                and not (running_miners and (r.get("process") or "").lower() in running_miners)]
+        if not rows:
+            return
+        by_port: dict[int, list] = {}
+        for r in rows:
+            try:
+                by_port.setdefault(int(r.get("port") or 0), []).append(r)
+            except Exception:
+                continue
+        for port, items in sorted(by_port.items())[:5]:
+            label = (netwatch.MINING_PORTS.get(port) or ("矿池常用端口", "medium"))[0]
+            last = items[-1]
+            self.add(
+                id=f"conn-history-{port}", severity="medium", category="网络",
+                title=f"历史连接记录：曾连接挖矿端口 {port}（{label}）",
+                detail=f"本机台账记录到 {len(items)} 次连接，最后一次在 {last.get('time')}。"
+                       f"若当前已无该连接，说明相关程序可能已被关闭或仍在后台复活。",
+                evidence="\n".join(
+                    f"{r.get('time')}  {r.get('process')} (PID {r.get('pid')})  "
+                    f"{r.get('remote')}:{r.get('port')}" for r in items[-5:]),
+                fixable=False,
+            )
+
+    def _check_exposure(self) -> None:
+        snap = getattr(self, "_net_snapshot", None)
+        if not snap:
+            return
+        exp = netwatch.exposure(snap, self.logger)
+        self._exposure = exp
+        self.result.stats["暴露风险"] = exp["risk"]
+        if exp["risk"] in ("high", "medium"):
+            label = "高" if exp["risk"] == "high" else "中"
+            self.add(
+                id="exposure-risk", severity="high" if exp["risk"] == "high" else "medium",
+                category="网络",
+                title=f"环境存在外网暴露风险（{label}）",
+                detail=("本机可直连外网" if exp["internet"] else "本机外网受限") +
+                       "；密钥与挖矿配置在外网可达环境下更容易被窃取或外传。"
+                       "建议：关闭不必要的入站端口、保持防火墙开启、不要把私钥明文放在磁盘上。",
+                evidence="\n".join(exp["notes"]) +
+                         ("\n入站端口：" + ", ".join(f"{e['name']}:{e['port']}" for e in exp["exposed"])
+                          if exp["exposed"] else ""),
+                fixable=False,
+            )
+
+    # ---- 密钥 / 虚拟保险库
+    def _vault(self):
+        if getattr(self, "_vault_obj", "init") == "init":
+            try:
+                self._vault_obj = vault_mod.Vault(self.logger)
+            except Exception as exc:
+                self.logger.warn(f"保险库不可用：{exc}")
+                self._vault_obj = None
+        return self._vault_obj
+
+    def check_keys(self) -> None:
+        v = self._vault()
+        if not v:
+            return
+        try:
+            exists = v.exists()
+            entries = v.entries() if exists else []
+        except vault_mod.VaultError as exc:
+            self.add(
+                id="vault-broken", severity="high", category="密钥",
+                title="虚拟保险库无法解密",
+                detail=f"保险库文件存在但解密失败（可能被复制到其他账户/机器，或文件损坏）：{exc}",
+                evidence=v.path, fixable=False,
+            )
+            return
+
+        if not exists:
+            self.add(
+                id="vault-missing", severity="info", category="密钥",
+                title="未启用虚拟保险库",
+                detail="本次攻击有窃取钱包密钥的行为。可在「密钥保险库」页把常用钱包地址/私钥/助记词"
+                       "存入本地加密保险库，并在查杀时自动排除，避免误删。",
+                fixable=False,
+            )
+            return
+
+        self._vault_entries = entries
+        # 位置安全：保险库固定存放在 %LOCALAPPDATA%，程序目录里若出现 vault.dat 副本，
+        # 说明被手工复制过，一旦打包分发就会泄露（仍为加密文件，但不应随程序走）。
+        import sys
+
+        app_dir = os.path.dirname(os.path.abspath(sys.executable))
+        strays = []
+        try:
+            base_depth = app_dir.rstrip("\\").count("\\")
+            for dirpath, dirnames, filenames in os.walk(app_dir):
+                if dirpath.count("\\") - base_depth >= 3:
+                    dirnames[:] = []
+                dirnames[:] = [d for d in dirnames if d not in ("__pycache__", ".git")]
+                if "vault.dat" in [n.lower() for n in filenames]:
+                    strays.append(os.path.join(dirpath, "vault.dat"))
+        except Exception:
+            pass
+        for stray in strays:
+            self.add(
+                id=f"vault-copy-{len(stray)}", severity="critical", category="密钥",
+                title="程序目录中发现保险库副本，打包会一起带走",
+                detail="保险库应只存在于 %LOCALAPPDATA%\\SFguardVault。该文件是副本，"
+                       "虽仍为 DPAPI 加密，但不应随程序分发；请移出或删除。",
+                evidence=stray, fixable=True, action="quarantine_path",
+                params={"path": stray, "reason": "程序目录中的保险库副本"},
+            )
+
+        try:
+            prot = v.protection_summary()
+        except Exception:
+            prot = {"total": len(entries), "tax": 0, "sensitive": 0}
+        tax_note = (f"其中财税凭证 {prot['tax']} 条，已纳入重点保护（泄露告警升级、异常扫盘单独比对）。"
+                    if prot.get("tax") else
+                    "当前还没有财税类凭证；如有税号/统一社会信用代码/财税账号，可在「密钥保险库 → 添加密钥」"
+                    "中选「财税凭证」，加入后会自动纳入重点保护。")
+        self.add(
+            id="vault-ok", severity="info", category="密钥",
+            title=f"虚拟保险库已启用：{len(entries)} 个条目（DPAPI 加密，仅本机）",
+            detail="保险库不联网、不上传；其内容会作为查杀排除项，避免误删你自己的配置。" + tax_note,
+            evidence=f"路径：{v.path}\n指纹：{v.fingerprint()[:32]}…",
+            fixable=False,
+        )
+
+        # 明文泄露检查（排除正在使用的矿工目录）
+        expected = v.expected_dirs(self.snap.processes)
+        home = os.path.expanduser("~")
+        roots = [
+            (os.path.join(home, "Downloads"), 3),
+            (os.path.join(home, "Desktop"), 2),
+            (os.path.join(home, "Documents"), 3),
+            (os.environ.get("TEMP", os.path.join(home, "AppData", "Local", "Temp")), 2),
+            (os.environ.get("APPDATA", ""), 2),
+        ]
+        hits = v.scan_plaintext([r for r in roots if r[0]], expected)
+        if hits:
+            kinds = {h.get("kind", "") for h in hits}
+            secret = bool(kinds & {"seed", "hex64", "base58"})
+            tax_hit = bool(kinds & {"tax_id", "tax_cert"})
+            if secret:
+                sev = "critical"
+            elif tax_hit:
+                sev = "high"
+            else:
+                sev = "low"
+            detail = ("这些文件包含你保险库中密钥的原文，可能被同步盘、聊天工具或打包上传带走。"
+                      "为避免误删你的配置，本工具不会自动处置，请人工确认后移入保险库或加密保存。")
+            if tax_hit and not secret:
+                detail = ("这些文件里出现了你的财税凭证（税号/账号）原文。税号本身不是密码，"
+                          "但一旦泄露常被用来伪造申报、冒名办理涉税业务。建议从文件中移除并只保留在保险库。")
+            if not secret and not tax_hit:
+                detail += "（当前外泄的是钱包**地址**，属于公开信息，被看到不会直接损失资产；"                    "但私钥/助记词一旦明文保存务必尽快清理。）"
+            self.add(
+                id="vault-leak", severity=sev, category="密钥",
+                title=f"保险库密钥出现在明文文件中（{len(hits)} 处）",
+                detail=detail,
+                evidence="\n".join(f"{h['path']}\n    命中：{h['masked']}（{h.get('kind','')}）" for h in hits[:8]),
+                fixable=False,
+            )
+
+        # 进程命令行里的密钥（本机任意用户可通过 WMI 读到）
+        values = [e.get("value", "") for e in entries if e.get("value")]
+        hits2 = []
+        for p in self.snap.processes:
+            cmd = p.get("CommandLine") or ""
+            if cmd and any(val in cmd for val in values):
+                hits2.append(p)
+        if hits2:
+            all_known = all((p.get("Name") or "").lower() in ioc.MINER_PROCESS_NAMES for p in hits2)
+            self.add(
+                id="vault-cmdline", severity="info" if all_known else "low", category="密钥",
+                title=f"密钥出现在 {len(hits2)} 个进程的命令行中",
+                detail="命令行对本机其他用户可见。若这些是你自己的挖矿进程，属正常；"
+                       "若出现在不认识进程里，请立即排查。",
+                evidence="\n".join(
+                    f"PID {p.get('ProcessId')} {p.get('Name')}  {p.get('ExecutablePath')}"
+                    for p in hits2[:5]),
+                fixable=False,
+            )
+
     # ---- 文件
     def check_files(self) -> None:
         import glob
@@ -1155,6 +1434,16 @@ class Scanner:
             or (in_ioc_dir and ext in (".ps1", ".cmd", ".bat", ".js", ".vbs", ".src")) \
             or (name.startswith("ddu-") and ext == ".zip")
         if not should_hash:
+            return
+        # 保险库排除：命中自己密钥的文件不参与查杀，避免误删配置
+        v = self._vault()
+        if v and v.exists() and v.contains_file(path):
+            self.add(
+                id=f"vault-protected-{os.path.basename(path)}", severity="info", category="密钥",
+                title=f"含保险库密钥，已排除查杀：{os.path.basename(path)}",
+                detail="按你的保险库排除规则，该文件不会被隔离或删除。",
+                evidence=path, fixable=False,
+            )
             return
         digest = self._hash(path)
         if not digest:
@@ -1306,15 +1595,40 @@ class Scanner:
     def check_environment(self) -> None:
         from .envguard import inspect_environment
 
-        checks = inspect_environment(self.logger)
+        checks = inspect_environment(self.logger, exposure=getattr(self, "_exposure", None))
         self.result.env_checks = checks
+        # 网络/暴露/保险库已在网络与密钥检查里单独成项，这里不再重复生成问题；
+        # 防护类（guard-*）由 check_guard 自行生成更细的问题条目，同样跳过。
+        skip_keys = {"network", "exposure", "vault", "admin", "reboot", "disk",
+                     "guard-baseline", "guard-install", "guard-license",
+                     "guard-disk", "guard-vaultkey"}
         for c in checks:
-            if c.status == "fail":
+            if c.status == "fail" and c.key not in skip_keys:
                 self.result.findings.append(Finding(
                     id=f"env-{c.key}", severity="medium", category="环境",
                     title=c.name, detail=c.detail,
                     fixable=bool(c.fix_action), action=c.fix_action, params={},
                 ))
+
+    # ---- 防护（环境基线 / 注册表修改 / 自安装记录 / Windows 许可 / 异常扫盘）
+    def check_guard(self) -> None:
+        from .guardcheck import run_guard
+
+        try:
+            findings, env_checks, summary = run_guard(
+                self.logger, self.snap, self._vault(), quick=getattr(self, "_quick", False))
+        except Exception as exc:
+            self.logger.warn(f"防护检查跳过：{exc}")
+            return
+        self._guard_summary = summary
+        for kwargs in findings:
+            try:
+                self.add(**kwargs)
+            except Exception as exc:
+                self.logger.warn(f"防护项登记失败：{exc}")
+        existing = list(getattr(self.result, "env_checks", []) or [])
+        existing.extend(env_checks)
+        self.result.env_checks = existing
 
 
 def _first_exe(cmdline: str) -> str:

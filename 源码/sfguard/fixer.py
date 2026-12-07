@@ -33,6 +33,33 @@ class FixOutcome:
     message: str
 
 
+# 修复顺序：先恢复系统完整性，再清持久化，最后才动内核/文件。
+# 索引越小越先执行——这样即便中途失败，系统本身仍是可用的。
+ACTION_PRIORITY = {
+    "restore_winlogon": 10,
+    "clean_appinit": 10,
+    "restore_bootexecute": 10,
+    "delete_reg_value": 15,
+    "restore_uac": 18,
+    "clean_defender_policy": 20,
+    "clean_hosts": 22,
+    "reset_proxy": 22,
+    "delete_run_value": 25,
+    "delete_task": 25,
+    "remove_wmi": 28,
+    "repair_defender": 30,
+    "delete_firewall_rule": 35,
+    "disable_service": 40,
+    "delete_service_key": 45,
+    "kill_process": 50,
+    "quarantine_path": 60,
+    "clean_prefetch": 70,
+    "flush_dns": 80,
+    "schedule_boot_delete": 90,
+    "env_repair": 95,
+}
+
+
 class Fixer:
     def __init__(self, logger: Logger):
         self.logger = logger
@@ -40,6 +67,10 @@ class Fixer:
         os.makedirs(self.backup_path, exist_ok=True)
         self.backup_file = os.path.join(self.backup_path, f"registry-{time.strftime('%Y%m%d-%H%M%S')}.json")
         self.backups: list[dict] = []
+        # 有无法在运行期完成的动作（例如内核驱动文件被占用）时置位，
+        # 由界面/命令行据此提示用户"必须重启才能彻底生效"。
+        self.reboot_required = False
+        self.pending_boot_deletes: list[str] = []
 
     # ------------------------------------------------------------------ 备份
     def _backup(self, kind: str, detail: dict) -> None:
@@ -55,7 +86,13 @@ class Fixer:
         outcomes: list[FixOutcome] = []
         done_keys: set[str] = set()
         order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
-        for f in sorted(findings, key=lambda x: order.get(x.severity, 9)):
+
+        def sort_key(x):
+            # 先按"修复风险层级"（保住系统 → 清持久化 → 动内核/文件），同级再按严重度
+            risk = ACTION_PRIORITY.get(getattr(x, "action", "") or "", 55)
+            return (risk, order.get(x.severity, 9))
+
+        for f in sorted(findings, key=sort_key):
             if f.status == "已处理" or not f.fixable:
                 continue
             key = f"{f.action}|{json.dumps(f.params, sort_keys=True, ensure_ascii=False, default=str)}"
@@ -76,7 +113,49 @@ class Fixer:
             else:
                 self.logger.warn(f"{f.title} -> 失败：{msg}")
             outcomes.append(FixOutcome(f.id, f.title, ok, msg))
+        if self.reboot_required:
+            self.logger.warn("存在需要重启才能彻底清除的项目，已登记为开机前删除。")
         return outcomes
+
+    # ------------------------------------------------------------------ 开机删除
+    def _register_boot_delete(self, path: str) -> bool:
+        """把文件登记到 PendingFileRenameOperations，开机加载内核前由系统删除。"""
+        import winreg
+
+        key = r"SYSTEM\CurrentControlSet\Control\Session Manager"
+        entry = "\\??\\" + os.path.abspath(path)
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0,
+                                winreg.KEY_READ | winreg.KEY_WRITE) as k:
+                try:
+                    cur, _ = winreg.QueryValueEx(k, "PendingFileRenameOperations")
+                except OSError:
+                    cur = []
+                values = [str(v) for v in (cur or [])]
+                if entry in values:
+                    return True
+                values.append(entry)
+                values.append("")
+                winreg.SetValueEx(k, "PendingFileRenameOperations", 0,
+                                  winreg.REG_MULTI_SZ, values)
+            if path not in self.pending_boot_deletes:
+                self.pending_boot_deletes.append(path)
+            self.reboot_required = True
+            return True
+        except Exception as exc:
+            self.logger.warn(f"登记开机删除失败：{exc}")
+            return False
+
+    def do_schedule_boot_delete(self, p: dict) -> tuple[bool, str]:
+        path = str(p.get("path") or "")
+        if not path:
+            return False, "缺少文件路径"
+        if not os.path.exists(path):
+            return True, "文件已不存在，无需登记"
+        self._backup("schedule_boot_delete", {"path": path})
+        ok = self._register_boot_delete(path)
+        return ok, ("已登记为「开机前删除」，需重启生效：" + path) if ok else "登记失败（权限不足）"
+
 
     def _dispatch(self, action: str, params: dict, finding=None) -> tuple[bool, str]:
         fn = getattr(self, f"do_{action}", None)
@@ -121,9 +200,92 @@ class Fixer:
             return False, "缺少路径"
         if not os.path.exists(path):
             return True, "已不存在"
+        # 保险库排除：文件/目录里含你自己的密钥，不隔离，避免误杀
+        try:
+            from .vault import Vault
+
+            v = Vault(self.logger)
+            if v.exists() and v.contains_any(path):
+                return False, "该文件包含保险库中的密钥，已按排除规则跳过（不会动你的配置）"
+        except Exception:
+            pass
         ok, msg = quarantine(path, p.get("reason", "可疑文件"), self.logger)
         self._backup("quarantine", {"path": path, "result": msg})
+        if not ok and os.path.exists(path):
+            # 内核驱动等被映射的文件在运行期删不掉，登记为开机前删除，
+            # 这样既不动系统完整性，也不会假装"已清除"。
+            low = path.lower()
+            if low.endswith(".sys") or "\\drivers\\" in low:
+                if self._register_boot_delete(path):
+                    return True, ("该文件被内核占用，无法在运行期删除；已登记为「开机前删除」，"
+                                  "重启后由系统在内核加载前清除。请务必重启后再复检。")
+            return False, (msg + "（文件仍被占用，可能以内核方式加载；"
+                                "可用管理员权限重启后再试，或点「一键修复」重新登记）")
         return ok, msg
+
+    def do_delete_service_key(self, p: dict) -> tuple[bool, str]:
+        import winreg
+
+        name = str(p.get("name") or "")
+        if not name:
+            return False, "缺少服务名"
+        image = str(p.get("image") or "")
+        self._backup("delete_service_key", {"name": name, "image": image})
+        # 安全性：文件已恢复存在就不删，避免误删正常服务
+        if image:
+            try:
+                from .guardcheck import _cmd_target
+
+                target = _cmd_target(image)
+            except Exception:
+                target = ""
+            if target and os.path.exists(target):
+                return False, "该服务的可执行文件已存在，判定为有效服务，已跳过删除"
+        rc, out, _ = run_cmd(["sc", "query", name], timeout=30)
+        if "RUNNING" in (out or "").upper():
+            run_cmd(["sc", "stop", name], timeout=60)
+            time.sleep(0.5)
+        ok = reg_delete_tree(winreg.HKEY_LOCAL_MACHINE,
+                             r"SYSTEM\CurrentControlSet\Services" + "\\" + name)
+        return ok, "残留服务项已删除" if ok else "删除失败（权限不足或服务仍被引用）"
+
+    def do_restore_bootexecute(self, p: dict) -> tuple[bool, str]:
+        import winreg
+
+        key = r"SYSTEM\CurrentControlSet\Control\Session Manager"
+        sub = r"SYSTEM\CurrentControlSet\Control\Session Manager"
+        old = reg_list_values(winreg.HKEY_LOCAL_MACHINE, sub).get("BootExecute")
+        self._backup("restore_bootexecute", {"BootExecute": old})
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0,
+                                winreg.KEY_READ | winreg.KEY_WRITE) as k:
+                winreg.SetValueEx(k, "BootExecute", 0, winreg.REG_MULTI_SZ,
+                                  ["autocheck autochk *", ""])
+            return True, "BootExecute 已恢复为默认值"
+        except Exception as exc:
+            return False, f"写入失败：{exc}"
+
+    def do_clean_prefetch(self, p: dict) -> tuple[bool, str]:
+        import glob
+
+        names = p.get("names") or []
+        if not isinstance(names, (list, tuple)):
+            names = [names]
+        base = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Prefetch")
+        removed, failed = [], []
+        for n in names:
+            target = os.path.join(base, str(n))
+            try:
+                os.remove(target)
+                removed.append(str(n))
+            except Exception:
+                failed.append(str(n))
+        if removed:
+            self._backup("clean_prefetch", {"removed": removed})
+        if failed and not removed:
+            return False, f"删除失败（需要管理员权限）：{failed[:3]}"
+        return True, f"已删除 {len(removed)} 个 Prefetch 记录" + (
+            f"，{len(failed)} 个失败" if failed else "")
 
     def do_delete_task(self, p: dict) -> tuple[bool, str]:
         name = p.get("name") or ""
@@ -339,6 +501,10 @@ Get-CimInstance -Namespace root\\subscription -ClassName __EventFilter -ErrorAct
         ok = reg_delete_value(winreg.HKEY_LOCAL_MACHINE, key, name)
         return ok, "防火墙规则已删除" if ok else "删除失败（权限不足）"
 
+
+    def do_flush_dns(self, p: dict) -> tuple[bool, str]:
+        rc, out, err = run_cmd(["ipconfig", "/flushdns"], timeout=30)
+        return rc == 0, "已清空 DNS 缓存" if rc == 0 else (err or out)[:150]
     def do_env_repair(self, p: dict) -> tuple[bool, str]:
         results = provision(self.logger)
         ok = any(r[1] for r in results)
