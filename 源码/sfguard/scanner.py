@@ -607,6 +607,7 @@ class Scanner:
         self._check_run_keys()
         self._check_startup()
         self._check_services()
+        self._check_screenconnect()
         self._check_wmi()
         self._check_registry_hijack()
 
@@ -614,7 +615,8 @@ class Scanner:
         hits = []
         low = (xml or "").lower()
         for token in ("1c212048", "1a44a355", "ntsvcf753", "runtimebroker6a2d",
-                      "wsc.ps1", "wsc.cmd", "pearlhash", "61160", "30e7a103"):
+                      "wsc.ps1", "wsc.cmd", "pearlhash", "61160", "30e7a103",
+                      "screenconnect", "bot-ports", "8041", "14.16.27012.6"):
             if token in low:
                 hits.append(token)
         return hits
@@ -741,6 +743,18 @@ class Scanner:
         for svc in self.snap.services:
             image = (svc.get("image") or "")
             low = image.lower()
+            name = (svc.get("name") or "")
+            if self._is_screenconnect_service(name, image):
+                self.add(
+                    id=f"svc-screenconnect-{name}", severity="critical", category="持久化",
+                    title=f"发现 ScreenConnect 远程控制后门服务「{name}」",
+                    detail="服务名伪装成版本号、镜像藏在「Microsoft Visual C++ 2017」目录里，"
+                           "这是 2026-11~12 假 DDU 投毒事件的远程入口，可用于任意远程命令执行与二次投放。",
+                    evidence=f"服务: {name}\nImagePath: {image}\nStart: {svc.get('start')}",
+                    fixable=True, action="disable_service",
+                    params={"name": name, "image": image},
+                )
+                continue
             hit = any(p in low for p in ioc.SUSPICIOUS_PATH_PATTERNS)
             if not hit and not re.search(r"programdata\\[0-9a-f]{8}\\", low):
                 continue
@@ -751,6 +765,52 @@ class Scanner:
                 evidence=f"服务: {svc.get('name')}\nImagePath: {image}\nStart: {svc.get('start')}",
                 fixable=True, action="disable_service",
                 params={"name": svc.get("name"), "image": image},
+            )
+
+    @staticmethod
+    def _is_screenconnect_service(name: str, image: str) -> bool:
+        low_name = (name or "").lower()
+        low_img = (image or "").lower()
+        if "screenconnect" in low_img:
+            return True
+        if low_name in ioc.BAD_SERVICE_NAMES:
+            return True
+        # 那个「Microsoft Visual C++ 2017」目录本身就不该承载任何服务
+        if "microsoft visual c++ 2017" in low_img:
+            return True
+        return False
+
+    def _check_screenconnect(self) -> None:
+        """ScreenConnect 假 VC++ 目录（服务被删后目录可能仍在）。"""
+        roots = [os.environ.get("ProgramFiles(x86)", ""),
+                 os.environ.get("ProgramFiles", "")]
+        for root in roots:
+            if not root:
+                continue
+            d = os.path.join(root, ioc.DISGUISED_RUNTIME_DIR)
+            if not os.path.isdir(d):
+                continue
+            files = []
+            try:
+                for dirpath, _, names in os.walk(d):
+                    for n in names:
+                        files.append(os.path.join(dirpath, n))
+            except Exception:
+                pass
+            sc = [f for f in files if os.path.basename(f).lower().startswith("screenconnect")]
+            exes = [f for f in files if f.lower().endswith((".exe", ".dll"))]
+            if not sc and not exes:
+                continue
+            if not sc:
+                sc = exes
+            self.add(
+                id="screenconnect-dir", severity="critical", category="持久化",
+                title=f"发现伪装成 VC++ 运行库的远程控制目录 {d}",
+                detail="该目录实际是 ScreenConnect 远程控制客户端。2026-11~12 的假 DDU 攻击"
+                       "用它建立持久远控，可远程执行任意命令并重新投放木马。",
+                evidence="\n".join(sc[:10]),
+                fixable=True, action="quarantine_path",
+                params={"path": d, "reason": "ScreenConnect 伪装目录"},
             )
 
     def _check_wmi(self) -> None:
@@ -1005,6 +1065,22 @@ class Scanner:
     def check_network(self) -> None:
         procs = {p.get("ProcessId"): p for p in self.snap.processes}
         for n in self.snap.netstat:
+            if n["state"].upper() == "ESTABLISHED":
+                rip = (n.get("remote") or "").rsplit(":", 1)[0]
+                if n["rport"] == ioc.SCREENCONNECT_PORT or rip in ioc.BAD_IPS:
+                    p = procs.get(n["pid"]) or {}
+                    self.add(
+                        id=f"net-screenconnect-{n["pid"]}", severity="critical", category="网络",
+                        title="发现 ScreenConnect 后门外连",
+                        detail="连接目标是本次攻击使用的远程控制中继（端口 8041 / 198.23.185.44），"
+                               "正常软件不会连接这些地址。",
+                        evidence=f"{n['remote']} <- PID {n['pid']} {p.get('Name', '')}\n"
+                                 f"{p.get('ExecutablePath', '')}",
+                        fixable=True, action="kill_process",
+                        params={"pid": n["pid"], "name": p.get("Name", ""),
+                                "path": p.get("ExecutablePath", "")},
+                    )
+                    continue
             if n["state"].upper() == "LISTENING" and n["lport"] in ioc.BAD_PORTS:
                 p = procs.get(n["pid"]) or {}
                 self.add(

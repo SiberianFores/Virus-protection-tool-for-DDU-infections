@@ -100,10 +100,42 @@ ARTIFACT_FILES = (".o", ".p", ".src", "wsc.cmd", "wsc.ps1")
 
 # 网络
 BAD_PORTS = (61160, 42842)
-BAD_DOMAINS = ("fast-dl.dx04-1997.workers.dev", "dx04-1997.workers.dev")
+BAD_DOMAINS = (
+    "fast-dl.dx04-1997.workers.dev",
+    "dx04-1997.workers.dev",
+    "442.bot-ports.com",
+    "bot-ports.com",
+)
+
+# 2026-12-04 二次投放使用的 ScreenConnect 中继 IP
+BAD_IPS = ("198.23.185.44",)
+
+# ScreenConnect 远程控制端口（伪装成 VC++ 运行库的客户端）
+SCREENCONNECT_PORT = 8041
+
+# 伪装目录名：正常情况下 VC++ 2017 运行库不会自带 ScreenConnect 客户端
+DISGUISED_RUNTIME_DIR = "Microsoft Visual C++ 2017"
+
+# 已知后门服务名（把版本号当服务名）
+BAD_SERVICE_NAMES = ("14.16.27012.6",)
+
+SCREENCONNECT_PROCESS_NAMES = {
+    "screenconnect.clientservice.exe",
+    "screenconnect.windowsclient.exe",
+    "screenconnect.windowsfilemanager.exe",
+    "screenconnect.windowsbackstageshell.exe",
+}
+
+SCREENCONNECT_PATH_MARKERS = (
+    r"\microsoft visual c++ 2017\\",
+    "screenconnect.clientservice.exe",
+    "screenconnect.windowsclient.exe",
+)
 
 # 命令行特征
 CMD_MARKERS = (
+    "bot-ports.com",
+    "screenconnect",
     "--algorithm pearlhash",
     "--pool 127.0.0.1:61160",
     "127.0.0.1:61160",
@@ -113,6 +145,7 @@ CMD_MARKERS = (
 
 # 命令中出现的可疑路径片段
 SUSPICIOUS_PATH_PATTERNS = (
+    r"\microsoft visual c++ 2017\\",
     r"\microsoft\windows\caches\\",
     "content.ie5",
     r"\windows\temp\\",

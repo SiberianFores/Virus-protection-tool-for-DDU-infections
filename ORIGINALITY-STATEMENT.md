@@ -1,7 +1,7 @@
 # Statement of Originality
 
 **Software name**: SFguard
-**Version**: V1.3.1 (v1.0.0 initially released 2026-11-26)
+**Version**: V1.3.5 (v1.0.0 initially released 2026-11-26)
 **Developer / Copyright holder**: SiberianFores
 **Release date**: 6 December 2026
 **Contact**: 781028500@qq.com

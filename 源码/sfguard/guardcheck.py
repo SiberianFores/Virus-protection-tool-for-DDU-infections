@@ -207,6 +207,21 @@ def _check_service_binaries(logger: Logger) -> list[dict]:
         if not target:
             continue
 
+        # ScreenConnect 后门：服务名伪装成版本号 / 镜像躲进 VC++ 2017 目录
+        low_img = (image or "").lower()
+        if name.lower() in ("14.16.27012.6",) or "screenconnect" in low_img or \
+                "microsoft visual c++ 2017" in low_img:
+            out.append(dict(
+                id=f"guard-svc-screenconnect-{name}".lower(), severity="critical", category=CAT_GUARD,
+                title=f"发现 ScreenConnect 远程控制后门：{name}",
+                detail="服务名伪装成版本号、镜像藏在「Microsoft Visual C++ 2017」目录里。"
+                       "这是 2026-11~12 假 DDU 攻击的远程入口，可远程执行任意命令并重新投放木马。",
+                evidence=f"HKLM\\{path}\\ImagePath = {image}",
+                fixable=True, action="disable_service",
+                params={"name": name, "image": image},
+            ))
+            continue
+
         # 指向用户可写目录的服务/驱动：正常软件几乎不会这样做
         if _looks_user_writable(target):
             out.append(dict(
@@ -236,6 +251,29 @@ def _check_service_binaries(logger: Logger) -> list[dict]:
                 action="" if in_windows else "delete_service_key",
                 params={} if in_windows else {"name": name, "image": image,
                                               "start": start, "type": svc_type},
+            ))
+
+    # ScreenConnect 假 VC++ 目录（服务被清掉后目录可能仍在）
+    for root in (os.environ.get("ProgramFiles(x86)", ""), os.environ.get("ProgramFiles", "")):
+        if not root:
+            continue
+        d = os.path.join(root, "Microsoft Visual C++ 2017")
+        if not os.path.isdir(d):
+            continue
+        try:
+            names = os.listdir(d)
+        except Exception:
+            names = []
+        if any(n.lower().startswith("screenconnect") for n in names) or \
+                any(n.lower().endswith((".exe", ".dll")) for n in names):
+            out.append(dict(
+                id="guard-screenconnect-dir", severity="critical", category=CAT_GUARD,
+                title=f"发现伪装成 VC++ 运行库的远程控制目录：{d}",
+                detail="该目录实际是 ScreenConnect 远程控制客户端，攻击者可用其远程执行命令。"
+                       "建议一键修复（隔离该目录）。",
+                evidence=d + "\n" + "\n".join(n for n in names[:10]),
+                fixable=True, action="quarantine_path",
+                params={"path": d, "reason": "ScreenConnect 伪装目录"},
             ))
     return out
 
