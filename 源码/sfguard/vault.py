@@ -135,6 +135,15 @@ def is_tax(kind: str) -> bool:
 
 
 def kind_label(kind: str) -> str:
+    """密钥类型显示名（跟随界面语言）。"""
+    from . import i18n
+
+    key = "kind_" + (kind or "unknown")
+    try:
+        if key in getattr(i18n, "_STRINGS", {}):
+            return i18n.t(key)
+    except Exception:
+        pass
     return KIND_LABEL.get(kind, kind or "未分类")
 
 

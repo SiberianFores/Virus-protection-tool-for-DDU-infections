@@ -329,44 +329,88 @@ class App:
         ioc_text = tk.Text(self.tab_ioc, bg=PANEL, fg="#c8d4e2", bd=0,
                            font=("Consolas", 9), wrap="word", padx=18, pady=14)
         ioc_text.pack(fill="both", expand=True)
-        lines = ["本次「假 DDU 投毒 → 隐藏挖矿木马」事件特征库", "=" * 60, "", "【SHA-256】"]
-        for digest, (name, note) in ioc.KNOWN_HASHES.items():
-            lines.append(f"{digest.upper()}")
-            lines.append(f"    {name}  —  {note}")
-        lines.append("")
-        lines.append("【持久化】")
-        lines.append(r"计划任务  \Windows Update Health Handler   （每 5 分钟）")
-        for key, hive in ioc.RUN_KEYS[:3]:
-            lines.append(f"{hive}\\{key}")
-            lines.append("    SECIDNWFZ / WindowsCacheManager")
-        lines.append("")
-        lines.append("【路径特征】")
-        for m in ioc.IOC_DIR_MARKERS:
-            lines.append("%LOCALAPPDATA%" + m)
-        lines.append(r"内容文件：.o(内容 Running) / .p / .src / wsc.cmd / wsc.ps1")
-        lines.append("")
-        lines.append("【网络】")
-        lines.append("127.0.0.1:61160  Stratum 代理      0.0.0.0:42842  矿工 API")
-        lines.append("fast-dl.dx04-1997.workers.dev/ddu-18.1.6.0.zip")
-        lines.append("")
-        lines.append("【命令行】")
-        for m in ioc.CMD_MARKERS:
-            lines.append("  " + m)
-        lines.append("")
-        lines.append("【补充：第三方「软件保护」内核驱动残留（白签名滥用）】")
-        lines.append("说明：个别行业客户端会随安装包附带厂商签名的内核级「软件保护」驱动。")
-        lines.append("      卸载客户端后，驱动文件与服务注册项经常残留，且运行期无法删除。")
-        lines.append("      此节只记录行为特征，厂商名 / 产品名 / 服务名均已匿名处理。")
-        lines.append("驱动      <system32>\\drivers\\*protect*.sys")
-        lines.append("          带微软 WHQL 兼容签名，杀软通常不拦（白签名滥用）")
-        lines.append("服务      svchost.exe -k <自定义服务组名>    SYSTEM 权限常驻")
-        lines.append("安装记录  系统日志 7045：<名称> Maintenance Service")
-        lines.append("落点      Program Files (x86)\\<厂商>Protector\\")
-        lines.append("          %APPDATA%\\Microsoft\\Installer\\{GUID}（C:\\Users\\Public\\Roaming 有同项）")
-        lines.append("          %TEMP%\\<产品>ReSetTool\\    %WINDIR%\\<产品>AccountDB.ini")
-        lines.append("行为      客户端启动时有整盘扫描迹象；卸载后服务项仍登记，驱动镜像留在内核")
-        lines.append("处置      ① sc stop/delete 并删服务注册表项 → ② 登记开机前删除 → ③ 重启后复检")
-        lines.append("注意      驱动被内核映射时运行期删不掉；硬删会破坏内核完整性，可能导致蓝屏")
+        if i18n.is_en():
+            lines = ["IoC database — fake-DDU trojan family", "=" * 60, "", "[SHA-256]"]
+            for digest, (name, note) in ioc.KNOWN_HASHES.items():
+                lines.append(f"{digest.upper()}")
+                lines.append(f"    {name}  —  {note}")
+            lines.append("")
+            lines.append("[Persistence]")
+            lines.append(r"Scheduled task  \Windows Update Health Handler   (every 5 min)")
+            for key, hive in ioc.RUN_KEYS[:3]:
+                lines.append(f"{hive}\\{key}")
+                lines.append("    SECIDNWFZ / WindowsCacheManager")
+            lines.append("")
+            lines.append("[Path markers]")
+            for m in ioc.IOC_DIR_MARKERS:
+                lines.append("%LOCALAPPDATA%" + m)
+            lines.append(r"Content files: .o(contains Running) / .p / .src / wsc.cmd / wsc.ps1")
+            lines.append("")
+            lines.append("[Network]")
+            lines.append("127.0.0.1:61160  Stratum proxy      0.0.0.0:42842  miner API")
+            lines.append("fast-dl.dx04-1997.workers.dev/ddu-18.1.6.0.zip")
+            lines.append("")
+            lines.append("[Command line]")
+            for m in ioc.CMD_MARKERS:
+                lines.append("  " + m)
+            lines.append("")
+            lines.append("[Additional: third-party 'software protection' kernel driver residue]")
+            lines.append("Note: some industry clients ship a vendor-signed kernel 'protection' driver.")
+            lines.append("      After the client is uninstalled the driver and its service entry often")
+            lines.append("      remain, and cannot be removed while the kernel holds the image.")
+            lines.append("      Only behaviour is recorded here — vendor / product / service names are")
+            lines.append("      anonymised on purpose.")
+            lines.append("Driver    <system32>\\drivers\\*protect*.sys")
+            lines.append("          Microsoft WHQL-compatible signature, so AV usually ignores it")
+            lines.append("Service   svchost.exe -k <custom service group>    runs as SYSTEM")
+            lines.append("Install   System log 7045: <name> Maintenance Service")
+            lines.append("Paths     Program Files (x86)\\<vendor>Protector\\")
+            lines.append("          %APPDATA%\\Microsoft\\Installer\\{GUID} (also under C:\\Users\\Public\\Roaming)")
+            lines.append("          %TEMP%\\<product>ReSetTool\\    %WINDIR%\\<product>AccountDB.ini")
+            lines.append("Behaviour full-disk reading on startup; service entry survives uninstall")
+            lines.append("Fix       1) sc stop/delete + remove service key  2) register boot-time delete")
+            lines.append("          3) reboot and re-scan")
+            lines.append("Warning   A mapped driver cannot be deleted at runtime; force-deleting it can")
+            lines.append("          break kernel integrity and cause a BSOD.")
+        else:
+            lines = ["本次「假 DDU 投毒 → 隐藏挖矿木马」事件特征库", "=" * 60, "", "【SHA-256】"]
+            for digest, (name, note) in ioc.KNOWN_HASHES.items():
+                lines.append(f"{digest.upper()}")
+                lines.append(f"    {name}  —  {note}")
+            lines.append("")
+            lines.append("【持久化】")
+            lines.append(r"计划任务  \Windows Update Health Handler   （每 5 分钟）")
+            for key, hive in ioc.RUN_KEYS[:3]:
+                lines.append(f"{hive}\\{key}")
+                lines.append("    SECIDNWFZ / WindowsCacheManager")
+            lines.append("")
+            lines.append("【路径特征】")
+            for m in ioc.IOC_DIR_MARKERS:
+                lines.append("%LOCALAPPDATA%" + m)
+            lines.append(r"内容文件：.o(内容 Running) / .p / .src / wsc.cmd / wsc.ps1")
+            lines.append("")
+            lines.append("【网络】")
+            lines.append("127.0.0.1:61160  Stratum 代理      0.0.0.0:42842  矿工 API")
+            lines.append("fast-dl.dx04-1997.workers.dev/ddu-18.1.6.0.zip")
+            lines.append("")
+            lines.append("【命令行】")
+            for m in ioc.CMD_MARKERS:
+                lines.append("  " + m)
+            lines.append("")
+            lines.append("【补充：第三方「软件保护」内核驱动残留（白签名滥用）】")
+            lines.append("说明：个别行业客户端会随安装包附带厂商签名的内核级「软件保护」驱动。")
+            lines.append("      卸载客户端后，驱动文件与服务注册项经常残留，且运行期无法删除。")
+            lines.append("      此节只记录行为特征，厂商名 / 产品名 / 服务名均已匿名处理。")
+            lines.append("驱动      <system32>\\drivers\\*protect*.sys")
+            lines.append("          带微软 WHQL 兼容签名，杀软通常不拦（白签名滥用）")
+            lines.append("服务      svchost.exe -k <自定义服务组名>    SYSTEM 权限常驻")
+            lines.append("安装记录  系统日志 7045：<名称> Maintenance Service")
+            lines.append("落点      Program Files (x86)\\<厂商>Protector\\")
+            lines.append("          %APPDATA%\\Microsoft\\Installer\\{GUID}（C:\\Users\\Public\\Roaming 有同项）")
+            lines.append("          %TEMP%\\<产品>ReSetTool\\    %WINDIR%\\<产品>AccountDB.ini")
+            lines.append("行为      客户端启动时有整盘扫描迹象；卸载后服务项仍登记，驱动镜像留在内核")
+            lines.append("处置      ① sc stop/delete 并删服务注册表项 → ② 登记开机前删除 → ③ 重启后复检")
+            lines.append("注意      驱动被内核映射时运行期删不掉；硬删会破坏内核完整性，可能导致蓝屏")
         ioc_text.insert("1.0", "\n".join(lines))
         ioc_text.configure(state="disabled")
 
@@ -627,11 +671,11 @@ class App:
             return ""
         hit = next((f for f in result.findings if f.id == "guard-vault-hit"), None)
         if hit:
-            return "⚠ 上次体检：" + hit.title
+            return i18n.t("vault_scan_hit", title=hit.title)
         scan = next((f for f in result.findings if f.id == "guard-disk-scan"), None)
         if scan:
-            return "上次体检：" + scan.title + "（未命中保险库密钥）"
-        return "上次体检：未发现异常扫盘"
+            return i18n.t("vault_scan_info", title=scan.title)
+        return i18n.t("vault_scan_none")
 
     def _apply_env(self, checks):
         self.env_checks = checks
@@ -786,7 +830,23 @@ class App:
 
     # ------------------------------------------------------------------ 支持作者
     def open_support(self):
+        # 单例：已经开着就把它提到前面，绝不新建第二个（两个窗口互抢 grab 会直接卡死）
+        existing = getattr(self, "_support_win", None)
+        if existing is not None:
+            try:
+                if existing.winfo_exists():
+                    existing.deiconify()
+                    existing.lift()
+                    existing.focus_force()
+                    return existing
+            except Exception:
+                pass
         win = tk.Toplevel(self.root)
+        self._support_win = win
+        try:
+            win.bind("<Destroy>", lambda _e: setattr(self, "_support_win", None))
+        except Exception:
+            pass
         win.title(i18n.t("support_title"))
         win.configure(bg=PANEL, highlightthickness=1, highlightbackground=BORDER)
         win.transient(self.root)
@@ -798,6 +858,13 @@ class App:
         w, h = 820, 632
         x = self.root.winfo_rootx() + max(0, (self.root.winfo_width() - w) // 2)
         y = self.root.winfo_rooty() + max(0, (self.root.winfo_height() - h) // 2)
+        # 夹在屏幕范围内：算到屏幕外的话弹窗看不见，而 grab 已经把输入抢走了 → 看着像死机
+        try:
+            sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+            x = max(0, min(x, sw - w - 8))
+            y = max(0, min(y, sh - h - 48))
+        except Exception:
+            pass
         win.geometry(f"{w}x{h}+{x}+{y}")
 
         head = tk.Frame(win, bg=PANEL)
@@ -815,9 +882,8 @@ class App:
         head.bind("<B1-Motion>", _move)
         tk.Label(head, text=i18n.t("support_title_short"), bg=PANEL, fg=TEXT,
                  font=("Microsoft YaHei UI", 17, "bold")).pack(side="left")
-        if not i18n.is_en():
-            tk.Label(head, text="Support", bg=PANEL, fg=MUTED,
-                     font=("Segoe UI", 10)).pack(side="left", padx=(8, 0))
+        tk.Label(head, text=i18n.t("support_suffix"), bg=PANEL, fg=MUTED,
+                 font=("Segoe UI", 10)).pack(side="left", padx=(8, 0))
         tk.Button(head, text="✕", command=win.destroy, bg=PANEL, fg=MUTED, bd=0,
                   activebackground=PANEL, activeforeground=TEXT,
                   font=("Segoe UI", 11), cursor="hand2").pack(side="right")
@@ -859,10 +925,10 @@ class App:
                 self.root.clipboard_append(addr)
                 if button is not None:
                     old = button.cget("text")
-                    button.configure(text="已复制", fg=OK)
+                    button.configure(text=i18n.t("support_copied"), fg=OK)
                     win.after(1200, lambda: button.configure(text=old, fg=TEXT))
 
-            b = tk.Button(btn_row, text="复制地址", bg="#243044", fg=TEXT, bd=0,
+            b = tk.Button(btn_row, text=i18n.t("support_copy"), bg="#243044", fg=TEXT, bd=0,
                           activebackground="#2f4058", activeforeground=TEXT,
                           font=("Microsoft YaHei UI", 8), cursor="hand2",
                           padx=12, pady=3)
@@ -873,7 +939,7 @@ class App:
                 chain = wallet.get("chain_id", "")
                 explorer = ("https://basescan.org/address/" if chain == "8453"
                             else "https://bscscan.com/address/")
-                link = tk.Label(btn_row, text="区块浏览器 ›", bg=PANEL2, fg=MUTED,
+                link = tk.Label(btn_row, text=i18n.t("support_explorer"), bg=PANEL2, fg=MUTED,
                                 font=("Microsoft YaHei UI", 8), cursor="hand2")
                 link.pack(side="right")
                 link.bind("<Button-1>", lambda _e, u=explorer + addr: self._open_url(u))
@@ -887,7 +953,7 @@ class App:
 
         contact = tk.Frame(win, bg=PANEL)
         contact.pack(fill="x", padx=22, pady=(6, 4))
-        tk.Label(contact, text="联系作者", bg=PANEL, fg=TEXT,
+        tk.Label(contact, text=i18n.t("support_contact"), bg=PANEL, fg=TEXT,
                  font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", pady=(2, 4))
         for label, value in support.contacts():
             row = tk.Frame(contact, bg=PANEL)
@@ -910,8 +976,30 @@ class App:
 
         i18n.translate_widgets(win)
         win.bind("<Escape>", lambda _e: win.destroy())
-        win.grab_set()
-        win.focus_set()
+
+        # 关键：先把窗口显示出来，再抢输入。
+        # 无边框窗口在 Windows 上拿不到正常激活，若先 grab_set 就会吞掉全部输入却不响应，
+        # 表现为整个软件卡死。这里按「显示 → 置顶 → 抢焦点 → 再 grab」的顺序做，并且 grab 失败不致命。
+        try:
+            win.update_idletasks()
+            win.deiconify()
+            win.lift()
+            win.attributes("-topmost", True)
+
+            def _unpin():
+                try:
+                    if win.winfo_exists():
+                        win.attributes("-topmost", False)
+                except Exception:
+                    pass
+
+            win.after(400, _unpin)
+            win.focus_force()
+            win.update_idletasks()
+            if win.winfo_viewable():
+                win.grab_set()
+        except Exception:
+            pass
         return win
 
     @staticmethod
@@ -944,7 +1032,7 @@ class App:
                 mark = ""
                 tag = ()
                 if is_tax(kind):
-                    mark = "🔒 重点保护"
+                    mark = i18n.t("vault_protected")
                     tag = ("tax",)
                 elif is_sensitive(kind):
                     mark = "🔒"
@@ -959,8 +1047,7 @@ class App:
                 i18n.t("vault_status", n=len(entries), state=state, path=v.path))
             # 财税凭证保护概览 + 最近一次扫盘命中
             prot = v.protection_summary()
-            extra = (f"　财税凭证 {prot['tax']} 条已纳入重点保护"
-                     f"（敏感条目共 {prot['sensitive']} 条，全部 DPAPI 加密）")
+            extra = i18n.t("vault_tax_note", tax=prot["tax"], total=prot["sensitive"])
             scan_note = getattr(self, "_vault_scan_note", "")
             if scan_note:
                 extra += "　｜　" + scan_note
@@ -971,27 +1058,28 @@ class App:
     def _ask_vault_kind(self):
         """弹窗选择密钥类型（不新增导航，只在添加时询问）。"""
         win = tk.Toplevel(self.root)
-        win.title("选择密钥类型")
+        win.title(i18n.t("vault_pick_title"))
         win.configure(bg=PANEL)
         win.resizable(False, False)
-        tk.Label(win, text="这条记录属于哪一类？", bg=PANEL, fg=TEXT,
+        tk.Label(win, text=i18n.t("vault_pick_prompt"), bg=PANEL, fg=TEXT,
                  font=("Microsoft YaHei UI", 10, "bold")).pack(anchor="w", padx=18, pady=(16, 6))
-        tk.Label(win, text="财税凭证会被重点保护：明文泄露告警升级、异常扫盘时单独比对。",
+        tk.Label(win, text=i18n.t("vault_pick_hint"),
                  bg=PANEL, fg=MUTED, font=("Microsoft YaHei UI", 8),
                  wraplength=420, justify="left").pack(anchor="w", padx=18, pady=(0, 10))
         choice = {"v": None}
         options = [
-            ("自动识别（钱包地址 / 私钥 / 助记词 / 税号）", "auto"),
-            ("财税凭证 · 税号 / 统一社会信用代码", "tax_id"),
-            ("财税凭证 · 账号 / 密码", "tax_cert"),
-            ("其他自定义文本", "text"),
+            (i18n.t("vault_pick_auto"), "auto"),
+            (i18n.t("vault_pick_taxid"), "tax_id"),
+            (i18n.t("vault_pick_taxcert"), "tax_cert"),
+            (i18n.t("vault_pick_text"), "text"),
         ]
         for text, key in options:
             def pick(k=key):
                 choice["v"] = k
                 win.destroy()
             ttk.Button(win, text=text, command=pick).pack(fill="x", padx=18, pady=3)
-        ttk.Button(win, text="取消", command=win.destroy).pack(fill="x", padx=18, pady=(10, 16))
+        ttk.Button(win, text=i18n.t("vault_cancel"),
+                   command=win.destroy).pack(fill="x", padx=18, pady=(10, 16))
         win.transient(self.root)
         win.grab_set()
         win.focus_set()
@@ -1005,15 +1093,17 @@ class App:
         if not kind:
             return
         if kind in ("tax_id", "tax_cert"):
-            prompt = "粘贴财税凭证（税号 / 统一社会信用代码 / 财税账号密码）："
+            prompt = i18n.t("vault_add_prompt_tax")
         else:
-            prompt = "粘贴钱包地址 / 私钥 / 助记词："
+            prompt = i18n.t("vault_add_prompt_key")
         value = simpledialog.askstring(
-            "添加密钥", prompt + "\n（仅保存在本机加密保险库，不会上传）",
+            i18n.t("btn_vault_add").replace("＋ ", ""),
+            prompt + "\n" + i18n.t("vault_add_local"),
             parent=self.root)
         if not value:
             return
-        label = simpledialog.askstring("命名", "给这个密钥起个名字（可留空）：",
+        label = simpledialog.askstring(i18n.t("vault_name_title"),
+                                       i18n.t("vault_name_prompt"),
                                        parent=self.root) or ""
         try:
             from .vault import Vault
@@ -1022,10 +1112,7 @@ class App:
             ok, msg = Vault(self.logger).add(value, label=label, source="手动添加",
                                              kind_hint=hint)
             if ok and kind in ("tax_id", "tax_cert"):
-                msg += ("\n\n该条目已纳入财税凭证重点保护：\n"
-                        "• 明文泄露检查时告警等级提升为高危\n"
-                        "• 出现异常扫盘行为时会单独比对并列出命中\n"
-                        "• 在列表中标记为 🔒 重点保护")
+                msg += i18n.t("vault_tax_added")
             self._refresh_vault()
             (messagebox.showinfo if ok else messagebox.showwarning)("保险库", msg)
         except Exception as exc:
@@ -1130,7 +1217,10 @@ class App:
             self.log_text.see("end")
         self._refresh_vault()
         if result is not None:
+            # 先用旧结果填满界面，再按新语言重跑一次体检：
+            # 扫描项的标题/详情是生成时定语言的，不重跑就会一直显示切换前的语言。
             self._on_scan_done(result)
+            self.root.after(350, lambda: self.start_scan(quick=True))
         else:
             self._set_overview_welcome()
             self._apply_env(env_checks) if env_checks else None

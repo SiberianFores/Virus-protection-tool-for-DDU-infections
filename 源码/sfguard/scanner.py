@@ -106,6 +106,8 @@ class Snapshot:
         self.startup: list[dict] = []
         self.proxy: dict = {}
         self.firewall: list[str] = []
+        self.firewall_live: list[dict] = []
+        self.portproxy: list[str] = []
         self.av_products: list[dict] = []
         self.admin = is_admin()
 
@@ -330,6 +332,42 @@ try {
         values = reg_list_values(winreg.HKEY_LOCAL_MACHINE, key)
         self.firewall = [f"{k}={v}" for k, v in values.items()]
 
+    def load_firewall_live(self) -> None:
+        """读取实际生效的放行规则：先枚举规则，再与应用程序过滤器关联。"""
+        script = r"""
+$allow = @{}
+Get-NetFirewallRule -ErrorAction SilentlyContinue | ForEach-Object {
+  if ($_.Action -eq 'Allow' -and $_.Enabled -eq 'True') {
+    $allow[$_.Name] = [pscustomobject]@{ name=$_.Name; display=$_.DisplayName; dir=[string]$_.Direction }
+  }
+}
+$out = @()
+Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object { $_.Program } | ForEach-Object {
+  $r = $allow[$_.InstanceID]
+  if ($r) {
+    $out += [pscustomobject]@{ name=$r.name; display=$r.display; dir=$r.dir; program=$_.Program }
+  }
+}
+$out | ConvertTo-Json -Depth 3 -Compress
+"""
+        data = ps_json(script, timeout=120)
+        if isinstance(data, dict):
+            data = [data]
+        self.firewall_live = [x for x in (data or []) if isinstance(x, dict)]
+
+    def load_portproxy(self) -> None:
+        import winreg
+        out = []
+        for proto in ("tcp", "udp"):
+            key = r"SYSTEM\CurrentControlSet\Services\PortProxy\v4tov4\\" + proto
+            try:
+                vals = reg_list_values(winreg.HKEY_LOCAL_MACHINE, key)
+            except Exception:
+                vals = {}
+            for k, v in (vals or {}).items():
+                out.append(f"{proto}: {k} -> {v}")
+        self.portproxy = out
+
     # ---- 启动目录快捷方式
     def load_startup(self) -> None:
         script = r"""
@@ -384,6 +422,8 @@ ConvertTo-Json -InputObject @($out) -Compress -Depth 3
             ("hosts", self.load_hosts),
             ("代理", self.load_proxy),
             ("防火墙", self.load_firewall),
+            ("防火墙(实时)", self.load_firewall_live),
+            ("端口转发", self.load_portproxy),
             ("启动目录", self.load_startup),
             ("WMI 订阅", self.load_wmi),
         ]
@@ -604,6 +644,7 @@ class Scanner:
     # ---- 持久化
     def check_persistence(self) -> None:
         self._check_tasks()
+        self._check_task_files()
         self._check_run_keys()
         self._check_startup()
         self._check_services()
@@ -685,6 +726,46 @@ class Scanner:
                         params={"name": name, "path": path},
                     )
 
+    def _check_task_files(self) -> None:
+        """直接扫描 Task Scheduler 的任务文件，发现 COM 接口隐藏的任务。"""
+        root = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "Tasks")
+        if not os.path.isdir(root):
+            return
+        tokens = (b"caches", b"pearlhash", b"ntsvcf753", b"runtimebroker6a2d",
+                  b"30e7a103", b"screenconnect", b"bot-ports")
+        seen = set()
+        try:
+            for dirpath, _, names in os.walk(root):
+                for n in names:
+                    p = os.path.join(dirpath, n)
+                    if p in seen:
+                        continue
+                    seen.add(p)
+                    try:
+                        with open(p, "rb") as f:
+                            data = f.read(65536)
+                    except Exception:
+                        continue
+                    low = data.lower()
+                    hits = [t.decode() for t in tokens if t in low]
+                    if not hits:
+                        continue
+                    rel = os.path.relpath(p, root)
+                    parts = rel.split(os.sep)
+                    name = parts[-1]
+                    tpath = "\\" + "\\".join(parts[:-1]) + "\\" if len(parts) > 1 else "\\"
+                    self.add(
+                        id=f"taskfile-{name}", severity="critical", category="持久化",
+                        title=f"隐藏计划任务含木马特征「{tpath}{name}」",
+                        detail="Task Scheduler 的 COM 接口可能隐藏该任务；直接读取任务文件发现"
+                               "其 XML 含木马路径或关键字，属于持久化后门。",
+                        evidence=f"文件: {p}\n命中: {', '.join(hits)}",
+                        fixable=True, action="delete_task",
+                        params={"name": name, "path": tpath},
+                    )
+        except Exception:
+            pass
+
     def _check_run_keys(self) -> None:
         import winreg
 
@@ -744,6 +825,20 @@ class Scanner:
             image = (svc.get("image") or "")
             low = image.lower()
             name = (svc.get("name") or "")
+            if name.lower() in ioc.KNOWN_SAFE_SERVICES:
+                continue
+            if any(m in low for m in ioc.KNOWN_LEGIT_SERVICE_PATH_MARKERS):
+                continue
+            if "anydesk" in low:
+                self.add(
+                    id=f"svc-anydesk-{name}", severity="medium", category="持久化",
+                    title=f"已卸载远控工具 AnyDesk 的服务残留「{name}」",
+                    detail="AnyDesk 已卸载，但服务注册项仍在，可能被同名程序利用；建议禁用。",
+                    evidence=f"服务: {name}\nImagePath: {image}",
+                    fixable=True, action="disable_service",
+                    params={"name": name, "image": image},
+                )
+                continue
             if self._is_screenconnect_service(name, image):
                 self.add(
                     id=f"svc-screenconnect-{name}", severity="critical", category="持久化",
@@ -1061,10 +1156,53 @@ class Scanner:
                     fixable=True, action="delete_firewall_rule", params={"name": name},
                 )
 
+        # 实时规则：指向木马路径、远控工具或已删除程序
+        for idx, rule in enumerate(self.snap.firewall_live):
+            prog = str(rule.get("program") or "")
+            low = prog.lower()
+            if not low:
+                continue
+            exists = os.path.exists(prog)
+            suspicious = any(p in low for p in ioc.SUSPICIOUS_PATH_PATTERNS) or \
+                any(h in low for h in ioc.BAD_FIREWALL_RULE_HINTS) or \
+                ((not exists) and ("\\appdata\\" in low or "\\programdata\\" in low))
+            if not suspicious:
+                continue
+            self.add(
+                id=f"fwlive-{idx}", severity="high" if not exists else "medium", category="防御",
+                title=f"防火墙放行规则指向可疑/已删除程序「{rule.get('display') or rule.get('name')}」",
+                detail="木马或已卸载的远控工具常留下放行规则；即使程序已删除，规则仍会为同名程序预留通道。",
+                evidence=f"规则: {rule.get('name')}\n方向: {rule.get('dir')}\n程序: {prog}",
+                fixable=True, action="delete_firewall_rule", params={"name": rule.get("name")},
+            )
+
+        # netsh 端口转发
+        for idx, pp in enumerate(self.snap.portproxy):
+            self.add(
+                id=f"portproxy-{idx}", severity="high", category="防御",
+                title="发现 netsh 端口转发规则",
+                detail="端口转发会把本机/内网端口暴露到其他地址，正常软件很少使用；如非你所配置，请删除。",
+                evidence=pp, fixable=False,
+            )
+
     # ---- 网络
     def check_network(self) -> None:
         procs = {p.get("ProcessId"): p for p in self.snap.processes}
         for n in self.snap.netstat:
+            if n["state"].upper() == "LISTENING" and n["lport"] in ioc.REMOTE_CONTROL_PORTS:
+                p = procs.get(n["pid"]) or {}
+                self.add(
+                    id=f"net-remote-listen-{n['lport']}", severity="critical", category="网络",
+                    title=f"本机在远控端口 {n['lport']} 上监听",
+                    detail="8041 是 ScreenConnect 远控端口，7070 是 AnyDesk 端口。"
+                           "若你没有使用这些工具，说明有后门在监听。",
+                    evidence=f"{n['local']} <- PID {n['pid']} {p.get('Name', '')}\n"
+                             f"{p.get('ExecutablePath', '')}",
+                    fixable=bool(p.get("ProcessId")), action="kill_process",
+                    params={"pid": n["pid"], "name": p.get("Name", ""),
+                            "path": p.get("ExecutablePath", "")},
+                )
+                continue
             if n["state"].upper() == "ESTABLISHED":
                 rip = (n.get("remote") or "").rsplit(":", 1)[0]
                 if n["rport"] == ioc.SCREENCONNECT_PORT or rip in ioc.BAD_IPS:
@@ -1728,6 +1866,8 @@ def _mask_cmd(cmdline: str) -> str:
 
 def _in_allowed_roots(lower_path: str) -> bool:
     """系统组件名只应在这些目录下出现。"""
+    if lower_path.startswith("\\\\?\\"):
+        lower_path = lower_path[4:]
     roots = []
     sysroot = os.environ.get("SystemRoot", r"C:\Windows").lower().rstrip("\\")
     roots += [sysroot, sysroot + "\\system32", sysroot + "\\syswow64"]

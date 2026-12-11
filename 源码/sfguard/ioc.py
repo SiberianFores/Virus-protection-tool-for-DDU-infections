@@ -113,11 +113,17 @@ BAD_IPS = ("198.23.185.44",)
 # ScreenConnect 远程控制端口（伪装成 VC++ 运行库的客户端）
 SCREENCONNECT_PORT = 8041
 
-# 伪装目录名：正常情况下 VC++ 2017 运行库不会自带 ScreenConnect 客户端
+# 伪装目录名：正常 VC++ 2017 运行库不会自带 ScreenConnect 客户端
 DISGUISED_RUNTIME_DIR = "Microsoft Visual C++ 2017"
 
 # 已知后门服务名（把版本号当服务名）
 BAD_SERVICE_NAMES = ("14.16.27012.6",)
+
+# 已知安全、但确实会从用户目录/临时目录加载驱动或服务的软件（避免误报）
+KNOWN_SAFE_SERVICES = {
+    "hwinfo_216", "hwinfo_217", "hwinfo_220", "hwinfo_230",
+    "hwinfo_240", "hwinfo_250", "hwinfo_260",
+}
 
 SCREENCONNECT_PROCESS_NAMES = {
     "screenconnect.clientservice.exe",
@@ -186,4 +192,17 @@ UAC_DEFAULTS = {
 QUARANTINE_NOTE = (
     "本工具不做直接删除：所有恶意文件会被移动到隔离区并记录 SHA-256，"
     "便于回溯与上报；确认无误后可在隔离区自行清空。"
+)
+
+# ---- 2026-12-11 新增：远控端口与遗留规则 ----
+REMOTE_CONTROL_PORTS = (8041, 7070)   # ScreenConnect / AnyDesk
+
+# 已知正常软件会从用户目录注册服务，避免误报（WPS 远程桌面插件）
+KNOWN_LEGIT_SERVICE_PATH_MARKERS = (
+    r"\kingsoft\wps\addons\\",
+)
+
+# 防火墙规则名/程序名中出现这些词，视为远控或木马残留
+BAD_FIREWALL_RULE_HINTS = (
+    "ntsvcf753", "runtimebroker6a2d", "screenconnect", "anydesk",
 )

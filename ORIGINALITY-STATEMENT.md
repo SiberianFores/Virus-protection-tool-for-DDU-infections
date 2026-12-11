@@ -1,7 +1,7 @@
 # Statement of Originality
 
 **Software name**: SFguard
-**Version**: V1.3.5 (v1.0.0 initially released 2026-11-26)
+**Version**: V1.3.6 (v1.0.0 initially released 2026-11-26)
 **Developer / Copyright holder**: SiberianFores
 **Release date**: 6 December 2026
 **Contact**: 781028500@qq.com
@@ -50,11 +50,11 @@ runtimes; all rights in them remain with their respective authors.
 
 | Item | Value |
 |---|---|
-| Version | V1.3.1 (v1.0.0 2026-11-26; v1.1.0 / v1.2.0 2026-12-06; v1.3.0 / v1.3.1 2026-12-07) |
-| Release date | 2026-12-06 |
-| Source size | 7,295 lines (`.py` + `.ps1`), 20 files |
-| `SFguard.exe` SHA-256 | `8162ED483B5F2A9FD0EAF8CAE67E67DD2DB932E9047F36FF45F71C21747C5E1F` |
-| Source-tree fingerprint | `F4E4C3397C54410A16AF31657239DEC9DC93E137C5769578B61500A942189037` |
+| Version | V1.3.6 (v1.0.0 2026-11-26; v1.1.0 / v1.2.0 2026-12-06; v1.3.0 / v1.3.1 2026-12-07; v1.3.4 2026-12-08; v1.3.5 2026-12-10; v1.3.6 2026-12-11) |
+| Release date | 2026-12-11 |
+| Source size | 7,881 lines (`.py` + `.ps1`), 16 files |
+| `SFguard.exe` SHA-256 | `F13789DA4C8F0D891AD3E3AE44DCA8914A2F8A0FAFFD9B1716380BE851E5EF34` |
+| Source-tree fingerprint | `292FF47E187FBFEC674376DD7E1C3BE40AB5B8E70B38BBECD66688AAC5841334` |
 | Full checksums | see `校验和.txt` |
 
 > The source-tree fingerprint is computed by sorting every file under `源码/` by relative

@@ -10,11 +10,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import sys
 import time
 
+from . import ioc
 from .util import (
     Logger,
     human_size,
@@ -35,6 +37,15 @@ CAT_GUARD = "防护"
 CAT_INSTALL = "自安装"
 CAT_LICENSE = "许可"
 CAT_KEYS = "密钥"
+
+def _B(zh: str, en: str) -> str:
+    """按当前界面语言返回文案。"""
+    try:
+        from . import i18n
+        return en if i18n.is_en() else zh
+    except Exception:
+        return zh
+
 
 HKLM = 0x80000002
 HKCU = 0x80000001
@@ -116,7 +127,7 @@ def check_registry(logger: Logger, snap=None) -> list[dict]:
     if shell and shell.lower() != "explorer.exe":
         out.append(dict(
             id="guard-winlogon-shell", severity="critical", category=CAT_GUARD,
-            title="Winlogon Shell 被改写（每次登录都会执行）",
+            title=_B("Winlogon Shell 被改写（每次登录都会执行）", "Winlogon Shell was rewritten (runs at every logon)"),
             detail="Shell 决定了桌面外壳程序，被改写后恶意程序可随登录自动运行并长期驻留。",
             evidence=f"HKLM\\{WINLOGON}\\Shell = {shell}",
             fixable=True, action="restore_winlogon", params={"name": "Shell"},
@@ -129,7 +140,7 @@ def check_registry(logger: Logger, snap=None) -> list[dict]:
         if extra:
             out.append(dict(
                 id="guard-winlogon-userinit", severity="critical", category=CAT_GUARD,
-                title="Userinit 被追加了额外程序（登录即执行）",
+                title=_B("Userinit 被追加了额外程序（登录即执行）", "Userinit has extra programs appended (runs at logon)"),
                 detail="默认只应包含 userinit.exe；出现其他可执行文件说明被植入登录启动项。",
                 evidence=f"HKLM\\{WINLOGON}\\Userinit = {userinit}",
                 fixable=True, action="restore_winlogon", params={"name": "Userinit"},
@@ -143,7 +154,7 @@ def check_registry(logger: Logger, snap=None) -> list[dict]:
         if dlls:
             out.append(dict(
                 id=f"guard-appinit-{root_name}", severity="critical", category=CAT_GUARD,
-                title="AppInit_DLLs 注入（每个进程都会加载）",
+                title=_B("AppInit_DLLs 注入（每个进程都会加载）", "AppInit_DLLs injection (loaded into every process)"),
                 detail="AppInit_DLLs 会让指定 DLL 被注入到几乎所有用户态进程，是经典的全局劫持手法。",
                 evidence=f"HKLM\\{path}\\AppInit_DLLs = {dlls}",
                 fixable=True, action="clean_appinit", params={},
@@ -156,7 +167,7 @@ def check_registry(logger: Logger, snap=None) -> list[dict]:
             if dbg:
                 out.append(dict(
                     id=f"guard-ifeo-{label}-{sub}".lower(), severity="high", category=CAT_GUARD,
-                    title=f"IFEO 劫持：{sub} 被指定了调试器",
+                    title=_B(f"IFEO 劫持：{sub} 被指定了调试器", f"IFEO hijack: {sub} has a debugger assigned"),
                     detail="Image File Execution Options 的 Debugger 会在目标程序启动时先执行指定命令，"
                            "常被用来劫持系统工具（如 taskmgr、regedit）或维持驻留。",
                     evidence=f"HKLM\\{path}\\{sub}\\Debugger = {dbg}",
@@ -177,7 +188,7 @@ def check_registry(logger: Logger, snap=None) -> list[dict]:
     if extra:
         out.append(dict(
             id="guard-bootexecute", severity="high", category=CAT_GUARD,
-            title="BootExecute 被追加了启动期程序",
+            title=_B("BootExecute 被追加了启动期程序", "BootExecute has an extra boot-time program"),
             detail="BootExecute 在系统启动的会话管理器阶段执行，普通软件不应写入这里。",
             evidence=f"HKLM\\{SESSION_MANAGER}\\BootExecute = {be_text}",
             fixable=True, action="restore_bootexecute", params={},
@@ -200,6 +211,10 @@ def _check_service_binaries(logger: Logger) -> list[dict]:
         vals = reg_list_values(HKLM, path)
         image = vals.get("ImagePath")
         if not image:
+            continue
+        if name.lower() in ioc.KNOWN_SAFE_SERVICES:
+            continue
+        if any(m in (image or "").lower() for m in ioc.KNOWN_LEGIT_SERVICE_PATH_MARKERS):
             continue
         start = vals.get("Start")
         svc_type = vals.get("Type")
@@ -226,7 +241,7 @@ def _check_service_binaries(logger: Logger) -> list[dict]:
         if _looks_user_writable(target):
             out.append(dict(
                 id=f"guard-svc-userdir-{name}".lower(), severity="high", category=CAT_GUARD,
-                title=f"服务指向用户可写目录：{name}",
+                title=_B(f"服务指向用户可写目录：{name}", f"Service points to a user-writable path: {name}"),
                 detail="系统服务的可执行文件若位于 AppData/Temp/下载 等用户可写目录，"
                        "任何程序都能替换它并借服务权限执行代码。建议先禁用再核实。",
                 evidence=f"HKLM\\{path}\\ImagePath = {image}",
@@ -243,7 +258,7 @@ def _check_service_binaries(logger: Logger) -> list[dict]:
                 id=f"guard-svc-orphan-{name}".lower(),
                 severity="info" if in_windows else "low",
                 category=CAT_GUARD,
-                title=f"孤儿服务（文件已不存在）：{name}",
+                title=_B(f"孤儿服务（文件已不存在）：{name}", f"Orphan service (binary missing): {name}"),
                 detail="服务注册项还在，但 ImagePath 指向的文件已被删除。这类残留会被安全软件"
                        "反复报错，也会掩盖真正的异常项。",
                 evidence=f"HKLM\\{path}\\ImagePath = {image}\n缺失：{target}",
@@ -271,7 +286,7 @@ def _check_service_binaries(logger: Logger) -> list[dict]:
                 title=f"发现伪装成 VC++ 运行库的远程控制目录：{d}",
                 detail="该目录实际是 ScreenConnect 远程控制客户端，攻击者可用其远程执行命令。"
                        "建议一键修复（隔离该目录）。",
-                evidence=d + "\n" + "\n".join(n for n in names[:10]),
+                evidence=d + "\n" + "\n".join(names[:10]),
                 fixable=True, action="quarantine_path",
                 params={"path": d, "reason": "ScreenConnect 伪装目录"},
             ))
@@ -311,7 +326,7 @@ def check_install_traces(logger: Logger, quick: bool = False) -> list[dict]:
             lines = [f"{g['time'][:19]}  {g['service']}  ->  {g['image'][:120]}" for g in ghosts[:10]]
             out.append(dict(
                 id="guard-install-events", severity="info", category=CAT_INSTALL,
-                title=f"系统记录到 {len(events)} 次服务安装，其中 {len(ghosts)} 个服务现已不存在",
+                title=_B(f"系统记录到 {len(events)} 次服务安装，其中 {len(ghosts)} 个服务现已不存在", f"{len(events)} service install(s) recorded; {len(ghosts)} no longer exist"),
                 detail="取自 Windows 系统日志（事件 7045）。这是「某软件曾安装过系统服务」的直接证据；"
                        "服务已不在 SCM 中说明已被卸载，此处仅作痕迹留存，供你核对是否符合预期。",
                 evidence="\n".join(lines), fixable=False,
@@ -348,7 +363,7 @@ def _check_msi_cache(logger: Logger) -> list[dict]:
             # 孤儿：产品已卸载但缓存目录还在
             out.append(dict(
                 id=f"guard-msi-orphan-{name[-6:]}".lower(), severity="low", category=CAT_INSTALL,
-                title="MSI 安装缓存孤儿项",
+                title=_B("MSI 安装缓存孤儿项", "Orphan MSI install cache entry"),
                 detail="该 {GUID} 已不对应任何已安装程序，属于卸载后未清理的安装缓存，可安全删除。",
                 evidence=full,
                 fixable=True, action="quarantine_path",
@@ -368,29 +383,44 @@ def _msi_guid_installed(guid: str) -> bool:
 
 def _check_installer_temp(logger: Logger) -> list[dict]:
     out: list[dict] = []
-    tmp = os.environ.get("TEMP", "")
-    if not tmp or not os.path.isdir(tmp):
-        return out
     now = time.time()
-    pat = re.compile(r"^(is-[A-Z0-9]{5}\.tmp|nsu[0-9A-F]{4}\.tmp|~nsu\.tmp|\{[0-9A-Fa-f\-]{36}\}\.\~tmp)$", re.I)
-    for name in os.listdir(tmp):
-        if not pat.match(name):
+    pat = re.compile(
+        r"^(is-[A-Za-z0-9]{5}\.tmp|ns[uf][0-9A-F]{4}\.tmp|~nsu\.tmp|wct[0-9A-F]{4}\.tmp"
+        r"|evb[0-9A-F]+\.tmp|\{[0-9A-Fa-f\-]{36}\}\.\~tmp)$", re.I)
+    roots = [os.environ.get("TEMP", ""),
+             os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Temp")]
+    seen = set()
+    hits: list[tuple[str, float]] = []
+    for tmp in roots:
+        if not tmp or not os.path.isdir(tmp) or tmp.lower() in seen:
             continue
-        full = os.path.join(tmp, name)
+        seen.add(tmp.lower())
         try:
-            age_h = (now - os.path.getmtime(full)) / 3600.0
+            names = os.listdir(tmp)
         except OSError:
             continue
-        if age_h < 1:
-            continue
-        out.append(dict(
-            id=f"guard-insttmp-{abs(hash(full)) % 100000}", severity="low", category=CAT_INSTALL,
-            title="安装器临时残留",
-            detail=f"已存在 {age_h:.0f} 小时，说明安装程序未正常清理。属于临时文件，可安全删除。",
-            evidence=full,
-            fixable=True, action="quarantine_path",
-            params={"path": full, "reason": "安装器临时残留"},
-        ))
+        for name in names:
+            if not pat.match(name):
+                continue
+            full = os.path.join(tmp, name)
+            try:
+                age_h = (now - os.path.getmtime(full)) / 3600.0
+            except OSError:
+                continue
+            if age_h >= 1:
+                hits.append((full, age_h))
+    if not hits:
+        return out
+    hits.sort(key=lambda x: x[1], reverse=True)
+    lines = [f"{p}  ({h:.0f} 小时)" for p, h in hits[:20]]
+    out.append(dict(
+        id="guard-insttmp", severity="low", category=CAT_INSTALL,
+        title=_B(f"发现 {len(hits)} 个安装器临时残留（Inno/NSIS/MSI）",
+                 f"{len(hits)} leftover installer temp items"),
+        detail="安装程序退出后未清理的临时目录/文件。多数是正常安装器残留，可手动删除；"
+               "如不确定来源，先查看目录内容再删，不必一键隔离。",
+        evidence="\n".join(lines), fixable=False,
+    ))
     return out
 
 
@@ -418,7 +448,7 @@ def _check_prefetch(logger: Logger) -> list[dict]:
     if ghosts:
         out.append(dict(
             id="guard-prefetch-ghost", severity="info", category=CAT_INSTALL,
-            title=f"Prefetch 中有 {len(ghosts)} 条已卸载程序的执行记录",
+            title=_B(f"Prefetch 中有 {len(ghosts)} 条已卸载程序的执行记录", f"{len(ghosts)} Prefetch entries from uninstalled programs"),
             detail="Prefetch 只是「程序何时运行过」的系统缓存，不含代码，30 天后自动过期。"
                    "若想清掉痕迹可手动删除下列 .pf 文件（需要管理员权限）。",
             evidence="\n".join(ghosts[:12]), fixable=False,
@@ -466,7 +496,7 @@ def check_windows_license(logger: Logger) -> tuple[list[dict], dict]:
         info["kms"] = str(r.get("PartialProductKey") or "")
         out.append(dict(
             id="guard-license-ok", severity="info", category=CAT_LICENSE,
-            title=f"Windows 许可状态：已激活（{r.get('Name', '')[:60]}）",
+            title=_B(f"Windows 许可状态：已激活（{r.get('Name', '')[:60]}）", f"Windows licence: activated ({r.get('Name', '')[:60]})"),
             detail="系统处于已激活状态。许可与激活信息会被记录，用于判断系统是否被替换/重装。",
             evidence=(f"产品：{product}（{edition}）\n内部版本：{info['build']}\n"
                       f"许可证：{r.get('Name', '')}\n密钥尾号：{r.get('PartialProductKey', '')}"),
@@ -480,7 +510,7 @@ def check_windows_license(logger: Logger) -> tuple[list[dict], dict]:
         info["activation"] = label
         out.append(dict(
             id="guard-license-warn", severity="medium", category=CAT_LICENSE,
-            title=f"Windows 许可状态异常：{label}",
+            title=_B(f"Windows 许可状态异常：{label}", f"Windows licence state abnormal: {label}"),
             detail="未激活或非正版状态会导致部分安全更新、Defender 功能受限，"
                    "也常出现在被精简/篡改的系统镜像上。建议到「设置 → 系统 → 激活」核实。",
             evidence=(f"产品：{product}（{edition}）\n许可证：{r.get('Name', '')}\n"
@@ -491,7 +521,7 @@ def check_windows_license(logger: Logger) -> tuple[list[dict], dict]:
     else:
         out.append(dict(
             id="guard-license-unknown", severity="info", category=CAT_LICENSE,
-            title="无法读取 Windows 许可状态",
+            title=_B("无法读取 Windows 许可状态", "Cannot read the Windows licence state"),
             detail="当前权限或系统策略限制，未能读取 SoftwareLicensingProduct。"
                    "可在管理员权限下重试，或用 slmgr /dlv 手工核对。",
             evidence=f"产品：{product}（{edition}）",
@@ -637,7 +667,7 @@ def build_env_checks(baseline: dict, registry_problems: int, install_notes: int,
     checks: list[EnvCheck] = []
 
     checks.append(EnvCheck(
-        "guard-baseline", "系统环境基线",
+        "guard-baseline", _B("系统环境基线", "System baseline"),
         "ok" if registry_problems == 0 else "warn",
         (f"已核对 {baseline.get('items', 0)} 项基线：Shell / Userinit / AppInit / IFEO / BootExecute "
          f"/ 服务落点，未见偏离。")
@@ -647,7 +677,7 @@ def build_env_checks(baseline: dict, registry_problems: int, install_notes: int,
     ))
 
     checks.append(EnvCheck(
-        "guard-install", "自安装记录",
+        "guard-install", _B("自安装记录", "Install traces"),
         "ok" if install_notes == 0 else "warn",
         "未发现异常安装痕迹。" if install_notes == 0 else
         (f"发现 {install_notes} 类安装痕迹（服务安装事件 / MSI 孤儿缓存 / 安装器临时目录 / Prefetch）。"
@@ -657,7 +687,7 @@ def build_env_checks(baseline: dict, registry_problems: int, install_notes: int,
 
     act = license_info.get("activation") or "未知"
     checks.append(EnvCheck(
-        "guard-license", "Windows 许可状态",
+        "guard-license", _B("Windows 许可状态", "Windows licence"),
         "ok" if act == "已激活" else ("warn" if act != "未知" else "warn"),
         f"{license_info.get('product') or 'Windows'}（{license_info.get('edition') or '-'}）"
         f" 版本 {license_info.get('build') or '-'}，激活状态：{act}",
@@ -666,24 +696,24 @@ def build_env_checks(baseline: dict, registry_problems: int, install_notes: int,
 
     top = [s for s in scan_findings if not s.get("whitelisted")][:3]
     if not scan_findings:
-        checks.append(EnvCheck("guard-disk", "异常扫盘行为", "ok",
+        checks.append(EnvCheck("guard-disk", _B("异常扫盘行为", "Disk-scan behaviour"), "ok",
                                "本次采样未发现异常的大量读盘进程。", "", ""))
     else:
         names = "、".join(f"{s['name']}(PID {s['pid']}, {s['mb_per_sec']} MB/s)" for s in top)
         checks.append(EnvCheck(
-            "guard-disk", "异常扫盘行为", "warn",
+            "guard-disk", _B("异常扫盘行为", "Disk-scan behaviour"), "warn",
             f"采样到 {len(scan_findings)} 个高读盘进程：{names}。"
             "已安装的杀毒/索引/同步工具属正常；不认识的进程在扫盘需要人工核对来源。",
             "查看详情", "guard_view",
         ))
 
     if not vault_hits:
-        checks.append(EnvCheck("guard-vaultkey", "密钥/财税凭证暴露面", "ok",
+        checks.append(EnvCheck("guard-vaultkey", _B("密钥/财税凭证暴露面", "Key / tax-credential exposure"), "ok",
                                "未发现扫盘进程触及保险库中的密钥或财税凭证。", "", ""))
     else:
         confirmed = [h for h in vault_hits if h["level"] == "确认"]
         checks.append(EnvCheck(
-            "guard-vaultkey", "密钥/财税凭证暴露面",
+            "guard-vaultkey", _B("密钥/财税凭证暴露面", "Key / tax-credential exposure"),
             "fail" if confirmed else "warn",
             (f"发现 {len(confirmed)} 个进程已触及保险库密钥（确认），"
              f"另有 {len(vault_hits) - len(confirmed)} 个疑似扫盘进程。详见「密钥保险库」页。")
@@ -718,10 +748,11 @@ def run_guard(logger: Logger, snap, vault=None, quick: bool = False) -> tuple[li
                  f"句柄 {s['handles']:>5}  {s['path'][:80]}" for s in normal_scan[:8]]
         findings.append(dict(
             id="guard-disk-scan", severity="info", category=CAT_GUARD,
-            title=f"有 {len(normal_scan)} 个进程在持续大量读取磁盘（供核对）",
+            title=_B(f"有 {len(normal_scan)} 个进程在持续大量读取磁盘（供核对）", f"{len(normal_scan)} process(es) are reading the disk heavily (for review)"),
             detail="这些进程在采样窗口内读盘量明显偏高。读盘本身不等于恶意——备份、同步、索引、"
                    "杀毒扫描都会大量读盘；但如果有你完全不认识的进程在扫盘，就值得查它的来源。"
-                   "本项无法确认它读了哪些文件，因此只做提示，不判为高危。",
+                   "本项为 2.5 秒采样窗口内的瞬时峰值，不代表持续占用；"
+                   "无法确认它读了哪些文件，因此只做提示，不判为高危。",
             evidence="\n".join(lines), fixable=False,
         ))
 
@@ -736,7 +767,7 @@ def run_guard(logger: Logger, snap, vault=None, quick: bool = False) -> tuple[li
                                 f"    命中：{marks or '路径位于保险库目录'}")
         findings.append(dict(
             id="guard-vault-hit", severity="critical", category=CAT_KEYS,
-            title=f"有 {len(confirmed)} 个进程触及了保险库中的密钥/财税凭证",
+            title=_B(f"有 {len(confirmed)} 个进程触及了保险库中的密钥/财税凭证", f"{len(confirmed)} process(es) touched vault keys / tax credentials"),
             detail="这是可以确证的命中（密钥原文出现在进程命令行，或进程自身位于保险库目录）。"
                    "请立即核对该进程来源，必要时在「一键修复」中终止并隔离。",
             evidence="\n".join(detail_lines), fixable=False,

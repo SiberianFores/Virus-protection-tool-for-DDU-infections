@@ -27,6 +27,65 @@ _STRINGS = {
     "btn_elevate": ("以管理员身份运行", "Run as administrator"),
     "btn_lang": ("中 / EN", "中 / EN"),
 
+    # 支持作者弹窗（v1.3.4 补齐英文）
+    "support_copy": ("复制地址", "Copy address"),
+    "support_copied": ("已复制", "Copied"),
+    "support_explorer": ("区块浏览器 ›", "Explorer ›"),
+    "support_contact": ("联系作者", "Contact"),
+    "support_suffix": ("Support", "支持"),
+
+    # 密钥保险库 · 财税凭证（v1.3.4 补齐英文）
+    "vault_protected": ("🔒 重点保护", "🔒 Protected"),
+    "vault_tax_note": (
+        "　财税凭证 {tax} 条已纳入重点保护（敏感条目共 {total} 条，全部 DPAPI 加密）",
+        "  {tax} tax credential(s) protected (sensitive total {total}, all DPAPI-encrypted)"),
+    "vault_scan_none": ("上次体检：未发现异常扫盘", "Last scan: no abnormal disk scanning"),
+    "vault_scan_hit": ("⚠ 上次体检：{title}", "⚠ Last scan: {title}"),
+    "vault_scan_info": ("上次体检：{title}", "Last scan: {title}"),
+    "vault_pick_title": ("选择密钥类型", "Choose key type"),
+    "vault_pick_prompt": ("这条记录属于哪一类？", "What kind of record is this?"),
+    "vault_pick_hint": (
+        "财税凭证会被重点保护：明文泄露告警升级、异常扫盘时单独比对。",
+        "Tax credentials get extra protection: leak alerts are escalated and "
+        "disk-scan hits are matched separately."),
+    "vault_pick_auto": ("自动识别（钱包地址 / 私钥 / 助记词 / 税号）",
+                        "Auto-detect (wallet / private key / seed / tax ID)"),
+    "vault_pick_taxid": ("财税凭证 · 税号 / 统一社会信用代码",
+                         "Tax credential · Tax ID / USCC"),
+    "vault_pick_taxcert": ("财税凭证 · 账号 / 密码", "Tax credential · account / password"),
+    "vault_pick_text": ("其他自定义文本", "Other custom text"),
+    "vault_cancel": ("取消", "Cancel"),
+    "vault_add_prompt_tax": ("粘贴财税凭证（税号 / 统一社会信用代码 / 财税账号密码）：",
+                             "Paste the tax credential (Tax ID / USCC / account & password):"),
+    "vault_add_prompt_key": ("粘贴钱包地址 / 私钥 / 助记词：",
+                             "Paste the wallet address / private key / seed phrase:"),
+    "vault_add_local": ("（仅保存在本机加密保险库，不会上传）",
+                        "(stored only in the local encrypted vault, never uploaded)"),
+    "vault_name_title": ("命名", "Name"),
+    "vault_name_prompt": ("给这个密钥起个名字（可留空）：",
+                          "Give this key a name (optional):"),
+    "vault_tax_added": (
+        "\n\n该条目已纳入财税凭证重点保护：\n"
+        "• 明文泄露检查时告警等级提升为高危\n"
+        "• 出现异常扫盘行为时会单独比对并列出命中\n"
+        "• 在列表中标记为 🔒 重点保护",
+        "\n\nThis entry is now protected as a tax credential:\n"
+        "• Leak alerts are escalated to high severity\n"
+        "• Disk-scan behaviour is matched against it separately\n"
+        "• Shown as 🔒 Protected in the list"),
+
+    # 密钥类型显示名
+    "kind_seed": ("助记词", "Seed phrase"),
+    "kind_hex64": ("私钥 / 哈希", "Private key / hash"),
+    "kind_base58": ("Base58 密钥", "Base58 key"),
+    "kind_eth_address": ("EVM 地址", "EVM address"),
+    "kind_btc_address": ("BTC 地址", "BTC address"),
+    "kind_qtc_address": ("QTC 地址", "QTC address"),
+    "kind_tax_id": ("财税税号", "Tax ID"),
+    "kind_tax_cert": ("财税账号/密码", "Tax account/password"),
+    "kind_text": ("自定义文本", "Custom text"),
+    "kind_unknown": ("未分类", "Unclassified"),
+
     # 评分
     "score_title": ("安全评分", "Security score"),
     "score_none": ("尚未检查", "Not scanned yet"),
@@ -150,6 +209,9 @@ _CATEGORY = {
     "残留": "Residue",
     "环境": "Environment",
     "密钥": "Key",
+    "防护": "Protection",
+    "自安装": "Install traces",
+    "许可": "Licence",
 }
 
 _SEVERITY = {
@@ -318,6 +380,94 @@ def status_label(status: str) -> str:
     if status in ("已处理", "Resolved"):
         return t("status_handled")
     return t("status_todo")
+
+
+
+# v1.3.5 / v1.3.6 新增检测项（英文界面同步）
+_TEXT_RULES += [
+    (r"发现 ScreenConnect 远程控制后门服务「(.+?)」", r"ScreenConnect backdoor service found: \1"),
+    (r"发现 ScreenConnect 远程控制后门：(.+)", r"ScreenConnect backdoor found: \1"),
+    (r"发现伪装成 VC\+\+ 运行库的远程控制目录[：:]?\s*(.+)", r"ScreenConnect client disguised as a VC++ runtime folder: \1"),
+    (r"发现 ScreenConnect 后门外连", "ScreenConnect backdoor outbound connection"),
+    (r"已卸载远控工具 AnyDesk 的服务残留「(.+?)」", r"AnyDesk service left behind after uninstall: \1"),
+    (r"防火墙放行规则指向可疑/已删除程序「(.+?)」", r"Firewall allow rule points to a suspicious/deleted program: \1"),
+    (r"本机在远控端口 (\d+) 上监听", r"Listening on remote-control port \1"),
+    (r"发现 netsh 端口转发规则", "netsh port-proxy rule found"),
+    (r"隐藏计划任务含木马特征「(.+?)」", r"Hidden scheduled task with malware indicators: \1"),
+    (r"发现 (\d+) 个安装器临时残留（Inno/NSIS/MSI）", r"\1 leftover installer temp items (Inno/NSIS/MSI)"),
+    (r"有 (\d+) 个进程在持续大量读取磁盘（供核对）", r"\1 process(es) reading the disk heavily (for review)"),
+
+    (r"服务名伪装成版本号、镜像藏在「Microsoft Visual C\+\+ 2017」目录里，这是 2026-11~12 假 DDU 投毒事件的远程入口，可用于任意远程命令执行与二次投放。",
+     "The service name masquerades as a version number and the image hides under the "
+     "'Microsoft Visual C++ 2017' folder. This is the remote entry used by the fake-DDU "
+     "campaign in Nov-Dec 2026; it allows arbitrary remote command execution and re-delivery."),
+    (r"服务名伪装成版本号、镜像藏在「Microsoft Visual C\+\+ 2017」目录里。这是 2026-11~12 假 DDU 攻击的远程入口，可远程执行任意命令并重新投放木马。",
+     "The service name masquerades as a version number and the image hides under the "
+     "'Microsoft Visual C++ 2017' folder. This is the remote entry of the fake-DDU campaign "
+     "in Nov-Dec 2026; it can execute arbitrary commands and re-deliver malware."),
+    (r"该目录实际是 ScreenConnect 远程控制客户端。2026-11~12 的假 DDU 攻击用它建立持久远控，可远程执行任意命令并重新投放木马。",
+     "This folder is actually a ScreenConnect remote-control client. The fake-DDU campaign "
+     "in Nov-Dec 2026 used it for persistent remote access, arbitrary command execution and "
+     "re-delivery of malware."),
+    (r"该目录实际是 ScreenConnect 远程控制客户端，攻击者可用其远程执行命令。建议一键修复（隔离该目录）。",
+     "This folder is actually a ScreenConnect remote-control client that allows remote command "
+     "execution. Use one-click fix to quarantine the folder."),
+    (r"连接目标是本次攻击使用的远程控制中继（端口 8041 / 198\.23\.185\.44），正常软件不会连接这些地址。",
+     "The destination is the remote-control relay used in this incident "
+     "(port 8041 / 198.23.185.44). Legitimate software does not connect to these addresses."),
+    (r"AnyDesk 已卸载，但服务注册项仍在，可能被同名程序利用；建议禁用。",
+     "AnyDesk has been uninstalled but its service registration remains; a same-named program "
+     "could abuse it. Disabling is recommended."),
+    (r"木马或已卸载的远控工具常留下放行规则；即使程序已删除，规则仍会为同名程序预留通道。",
+     "Malware and uninstalled remote-control tools often leave allow rules behind; even after "
+     "the program is deleted, the rule still opens a path for a same-named program."),
+    (r"8041 是 ScreenConnect 远控端口，7070 是 AnyDesk 端口。若你没有使用这些工具，说明有后门在监听。",
+     "8041 is the ScreenConnect remote-control port and 7070 is AnyDesk. If you do not use these "
+     "tools, a backdoor is listening."),
+    (r"端口转发会把本机/内网端口暴露到其他地址，正常软件很少使用；如非你所配置，请删除。",
+     "Port proxying exposes local/LAN ports to another address. Legitimate software rarely uses "
+     "it; remove it if you did not configure it."),
+    (r"Task Scheduler 的 COM 接口可能隐藏该任务；直接读取任务文件发现其 XML 含木马路径或关键字，属于持久化后门。",
+     "The Task Scheduler COM API may hide this task; reading the task file directly shows "
+     "malware paths or keywords in its XML. It is a persistence backdoor."),
+    (r"安装程序退出后未清理的临时目录/文件。多数是正常安装器残留，可手动删除；如不确定来源，先查看目录内容再删，不必一键隔离。",
+     "Leftover temp folders/files from installers that did not clean up. Most are normal "
+     "installer residue and can be deleted manually; if unsure, inspect the folder first — "
+     "no need to quarantine."),
+    (r"这些进程在采样窗口内读盘量明显偏高。读盘本身不等于恶意——备份、同步、索引、杀毒扫描都会大量读盘；但如果有你完全不认识的进程在扫盘，就值得查它的来源。本项为 2.5 秒采样窗口内的瞬时峰值，不代表持续占用；无法确认它读了哪些文件，因此只做提示，不判为高危。",
+     "These processes read heavily during the sampling window. Heavy disk I/O is not inherently "
+     "malicious — backup, sync, indexing and antivirus scans all read a lot; but an unknown "
+     "process scanning the disk is worth investigating. The value is a 2.5-second instantaneous "
+     "peak, not sustained usage; the tool cannot tell which files were read, so this is info only."),
+]
+
+
+
+# v1.3.5/v1.3.6 其它未覆盖文案（英文界面同步）
+_TEXT_RULES += [
+    (r"Windows 许可状态异常：通知模式", "Windows license status abnormal: notification mode"),
+    (r"Windows 许可状态异常：(.+)", r"Windows license status abnormal: \1"),
+    (r"未激活或非正版状态会导致部分安全更新、Defender 功能受限，也常出现在被精简/篡改的系统镜像上。建议到「设置 → 系统 → 激活」核实。",
+     "An inactive or non-genuine license limits some security updates and Defender features, and "
+     "often indicates a trimmed or modified system image. Verify under Settings > System > Activation."),
+    (r"已识别为你自己安装的矿工程序（(.+?)）。此处仅作连接提示，不会自动结束；若不是你启动的，请排查来源。",
+     r"Detected a miner you installed yourself (\1). This is only a connection notice and will "
+     r"not be terminated automatically; if you did not start it, investigate its origin."),
+    (r"这是已知的挖矿内核文件名。如果是你自己安装的挖矿软件，可忽略；如果不是你装的，请结束进程并排查来源。为防止误杀你自己在用的矿工，本项不参与「一键修复」，可在任务管理器中手动结束。",
+     "This is a known mining-kernel filename. If you installed the mining software yourself, you "
+     "can ignore it; otherwise terminate the process and investigate. To avoid killing your own "
+     "miner, this item is not part of one-click fix; end it manually in Task Manager if needed."),
+    (r"本次攻击有窃取钱包密钥的行为。可在「密钥保险库」页把常用钱包地址/私钥/助记词存入本地加密保险库，并在查杀时自动排除，避免误删。",
+     "This campaign attempted to steal wallet keys. Add your wallet addresses / private keys / "
+     "seed phrases to the local encrypted Key Vault; they are automatically excluded from malware "
+     "removal so they are not deleted by mistake."),
+    (r"系统记录到 (\d+) 次服务安装，其中 (\d+) 个服务现已不存在",
+     r"System log shows \1 service installation(s); \2 no longer exist"),
+    (r"取自 Windows 系统日志（事件 7045）。这是「某软件曾安装过系统服务」的直接证据；服务已不在 SCM 中说明已被卸载，此处仅作痕迹留存，供你核对是否符合预期。",
+     "Taken from the Windows System log (event 7045). This is direct evidence that some software "
+     "installed a system service at some point; services no longer in SCM have been uninstalled. "
+     "It is kept as a trace for you to verify against expectations."),
+]
 
 
 def localize_text(text: str) -> str:

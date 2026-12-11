@@ -174,5 +174,36 @@
       "198.23.185.44:8041"
     ],
     "client_tag": "ddu-18.1.6.0"
-  }
+  },
+  "known_legit": [
+    {
+      "name": "WPS 远程桌面插件（Sunlogin SDK）",
+      "note": "WPS 自动更新安装，注册 GUID LocalSystem 服务；文件带珠海金山有效签名，日志为空，非木马",
+      "service": "{4372E383-6AB1-4295-BC5C-5F039809650A}",
+      "path": "%APPDATA%\\kingsoft\\wps\\addons\\pool\\win-i386\\sunlogin_3.1.0.35819\\kslsrv.exe",
+      "sha256": {
+        "kslsrv.exe": "5C139F7122C3A9F4514088BE1D4FF46F12FE6FCE410541D3A9663751A2B37376",
+        "sunlogin.dll": "22B0636EF5663B841875F206153F3EF6909F809A0A876644CF70B32E8E32870D"
+      },
+      "signer": "Zhuhai Kingsoft Office Software Co., Ltd."
+    }
+  ],
+  "remote_control_ports": [
+    8041,
+    7070
+  ],
+  "firewall_leftovers": [
+    {
+      "rule": "{3591FF82-866E-4FC3-9F03-EB59B327218C}",
+      "name": "NtSvcF753",
+      "dir": "Inbound",
+      "program": "C:\\ProgramData\\Microsoft\\Windows\\Caches\\1C212048\\NtSvcF753.exe"
+    },
+    {
+      "rule": "{CA06CD55-151D-48CF-8B6B-29D81400749B}",
+      "name": "NtSvcF753",
+      "dir": "Outbound",
+      "program": "C:\\ProgramData\\Microsoft\\Windows\\Caches\\1C212048\\NtSvcF753.exe"
+    }
+  ]
 }

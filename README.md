@@ -29,6 +29,8 @@ crypto-miner" family first seen on 2026-11-24, and repairs the system settings i
 
 ---
 
+> 注意：WPS 自动安装的「远程桌面」插件（Sunlogin）会注册 GUID 命名的系统服务，文件带金山签名、日志为空，**不是木马**，详见 `使用说明.md` 的「重要提醒」。
+
 ## 它做什么 / What it does
 
 | 组 | 内容 |
@@ -46,6 +48,7 @@ crypto-miner" family first seen on 2026-11-24, and repairs the system settings i
 | 防护（v1.3.0） | 环境基线（Winlogon/AppInit/IFEO/BootExecute）、服务落点、孤儿服务 |
 | 自安装（v1.3.0） | 事件 7045 服务安装记录、MSI 缓存孤儿项、安装器临时残留、Prefetch 痕迹 |
 | 许可（v1.3.0） | Windows 激活状态、版本号、密钥尾号 |
+| 端口/防火墙（v1.3.6） | 实时防火墙规则、8041/7070 监听、portproxy、安装器残留新前缀 |
 | 远控（v1.3.5） | 假 VC++ 目录里的 ScreenConnect 后门、8041 / bot-ports 外连、伪装服务名 |
 | 扫盘（v1.3.0） | 异常读盘进程采样，并与保险库密钥/财税凭证比对命中 |
 | 财税凭证（v1.3.0） | 保险库支持税号（GB32100 校验）与财税账号密码，纳入重点保护 |
